@@ -371,7 +371,7 @@ def phone_project(source: Any) -> bool:
 
 def phone_run_yourself(source: Path) -> str:
     """The command the owner can paste into Terminal to open the same copy on the simulator himself."""
-    return f"open -a Simulator && cd {shlex.quote(str(source))} && flutter run"
+    return f"(open -a DeviceHub || open -a Simulator) && cd {shlex.quote(str(source))} && flutter run"
 
 
 def _simulator_device(environment: dict[str, str]) -> tuple[str, str]:
@@ -392,8 +392,17 @@ def _simulator_device(environment: dict[str, str]) -> tuple[str, str]:
     return str(row["udid"]), str(row.get("name") or "iPhone")
 
 
+def _show_simulator_window(udid: str) -> bool:
+    """Put the simulated iPhone's window on screen: Device Hub (Xcode 27 and later), else the older Simulator app.
+    Takes the simulator's id. Return: False when this Mac opened neither."""
+    for arguments in ([f"devices://device/open?id={udid}"], ["-a", "Simulator"]):
+        if subprocess.run(["/usr/bin/open", *arguments], capture_output=True, text=True, timeout=60).returncode == 0:
+            return True
+    return False
+
+
 def open_on_iphone(source: Path, environment: dict[str, str], log_path: Path) -> str:
-    """Build the copy at `source` for the simulator, start an iPhone simulator, open its window, install and launch the app.
+    """Build the copy at `source` for the simulator, start an iPhone simulator, install and launch the app, open its window.
     Return: the simulator's name. Raises ValueError with a plain reason."""
     if not shutil.which("flutter", path=environment.get("PATH")):
         raise ValueError("Flutter is not installed on this Mac (the flutter command was not found)")
@@ -412,12 +421,13 @@ def open_on_iphone(source: Path, environment: dict[str, str], log_path: Path) ->
         bundle_id = str(plistlib.load(handle).get("CFBundleIdentifier") or "")
     udid, name = _simulator_device(environment)
     subprocess.run(["xcrun", "simctl", "boot", udid], capture_output=True, text=True, timeout=180, env=environment)  # already running is fine
-    subprocess.run(["/usr/bin/open", "-a", "Simulator"], capture_output=True, text=True, timeout=60)
     subprocess.run(["xcrun", "simctl", "terminate", udid, bundle_id], capture_output=True, text=True, timeout=60, env=environment)
     for step in (["xcrun", "simctl", "install", udid, str(app)], ["xcrun", "simctl", "launch", udid, bundle_id]):
         done = subprocess.run(step, capture_output=True, text=True, timeout=180, env=environment)
         if done.returncode != 0:
             raise ValueError(f"the app could not be opened on the {name} simulator: {done.stderr.strip()[:200]}")
+    if not _show_simulator_window(udid):
+        raise ValueError(f"the app is running on the {name} simulator, but this Mac could not open the window that shows it")
     return name
 
 

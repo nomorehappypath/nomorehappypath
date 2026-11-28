@@ -563,7 +563,7 @@ function releasePreviewHtml(release){
   const line=starting?viewAppStartingText(run?.started||Date.parse(preview.requested_at||'')||Date.now())
     :failed?(notStartable?`Mission Control could not find a web page to open here, and no download was kept for this release. See the note above for how to get the program.`:`The app could not start: ${esc(preview.error||'unknown reason')}`)
     :preview.status==='ready'?'The reviewed version is running on this computer.'
-    :preview.status==='phone_open'?`The reviewed version is open on the ${esc(preview.device||'iPhone')} simulator. Look at the Simulator window.`:'';
+    :preview.status==='phone_open'?`The reviewed version is open on the ${esc(preview.device||'iPhone')} simulator. Look at the iPhone window on your screen.`:'';
   const log=failed&&preview.log_tail?`<details class="preview-log-details"><summary>Show the log</summary><pre class="preview-log">${esc(preview.log_tail)}</pre></details>`:'';
   // Owner, 2026-09-28: when the app will not start here, the card gives the full command to run it yourself.
   const runYourself=failed&&preview.run_yourself?`<p>Or run it yourself:</p><pre class="preview-run" id="run-yourself-${id}">${esc(preview.run_yourself)}</pre><div class="actions"><button type="button" class="secondary" onclick="copyRunYourself(${task})">Copy</button><small>Paste it into Terminal and press Return.</small></div>`:'';
@@ -623,7 +623,7 @@ async function viewApp(task,phone){
   const node=hint();
   if(!node)return;
   if(outcome.status==='opened')node.textContent=`${outcome.app_name||'The app'} is opening on your screen.`;
-  else if(outcome.status==='phone_open')node.textContent=`The reviewed version is open on the ${outcome.device||'iPhone'} simulator. Look at the Simulator window.`;
+  else if(outcome.status==='phone_open')node.textContent=`The reviewed version is open on the ${outcome.device||'iPhone'} simulator. Look at the iPhone window on your screen.`;
   else if(outcome.status==='error')node.textContent='The app could not start: '+outcome.error;
   else if(outcome.status==='starting')node.textContent='The app is still starting. Click View app again in a moment.';
 }

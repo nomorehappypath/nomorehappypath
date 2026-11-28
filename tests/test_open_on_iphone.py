@@ -27,7 +27,7 @@ PROBE = r'''<script>
     for(let n=0;n<300;n++){
       await new Promise(r=>setTimeout(r,100));
       after=document.querySelector('.release-response')?.innerText||'';
-      if(/Simulator window|could not start/.test(after))break;
+      if(/iPhone window|could not start/.test(after))break;
     }
   }
   await fetch('/__probe__',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({before,after,tabs})});
@@ -140,9 +140,42 @@ class OpenOnIphone(unittest.TestCase):
         preview = board.snapshot(self.root)['releases']['TASK']['preview']
         self.assertEqual(preview['status'], 'failed')
         self.assertIn('Flutter is not installed', preview['error'])
-        self.assertIn('open -a Simulator', preview['run_yourself'])
+        self.assertIn('open -a DeviceHub || open -a Simulator', preview['run_yourself'])
         self.assertIn('Flutter is not installed', seen['after'])
         self.assertEqual(preview['kind'], 'phone')
+
+    def open_with_windows(self, working):
+        """open_on_iphone with stand-in tools, on a Mac where only the `working` window command succeeds.
+        Return: the commands it ran."""
+        import json, plistlib, subprocess
+        app = self.workspace / release_preview.PHONE_APP
+        app.mkdir(parents=True)
+        (app / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'com.example.hello'}))
+        listed = {'devices': {'com.apple.CoreSimulator.SimRuntime.iOS-27-2': [{'udid': 'PHONE-1', 'name': 'iPhone 17', 'state': 'Shutdown'}]}}
+        ran = []
+
+        def run(command, **_options):
+            ran.append(command)
+            failed = command[0] == '/usr/bin/open' and command[1:] != working
+            return subprocess.CompletedProcess(command, 1 if failed else 0, json.dumps(listed) if 'list' in command else '', '')
+
+        with mock.patch.object(release_preview.subprocess, 'run', run), \
+                mock.patch.object(release_preview.shutil, 'which', lambda *a, **k: '/stand-in/flutter'):
+            release_preview.open_on_iphone(self.workspace, {}, Path(self.tmp.name) / 'phone.log')
+        return ran
+
+    def test_xcode_27_shows_the_window_in_device_hub_after_the_app_starts(self):
+        ran = self.open_with_windows(['devices://device/open?id=PHONE-1'])
+        self.assertEqual(ran[-1], ['/usr/bin/open', 'devices://device/open?id=PHONE-1'])
+        self.assertEqual(ran[-2][1:3], ['simctl', 'launch'])
+
+    def test_older_xcode_shows_the_window_in_the_simulator_app(self):
+        ran = self.open_with_windows(['-a', 'Simulator'])
+        self.assertEqual(ran[-1], ['/usr/bin/open', '-a', 'Simulator'])
+
+    def test_it_is_not_called_open_when_no_window_can_be_shown(self):
+        with self.assertRaisesRegex(ValueError, 'could not open the window'):
+            self.open_with_windows(None)
 
     def test_a_web_app_is_not_a_phone_app(self):
         (self.workspace / 'pubspec.yaml').unlink()
