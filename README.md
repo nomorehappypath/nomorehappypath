@@ -59,9 +59,9 @@ Demo videos and a longer walkthrough: https://nomorehappypath.com
    The installer checks your prerequisites (it cannot check that your accounts and sign-ins work; Settings does that), tells you plainly what is missing, then installs the auto-start service or runs once in the foreground.
 3. **Open Mission Control** at http://127.0.0.1:8740/ (the installer prints the address), or run `python3 harness/project_manager.py`. On a Linux server, that address is on the server itself: forward it first, for example `ssh -L 8740:127.0.0.1:8740 you@your-server`, then open http://127.0.0.1:8740/ on your own computer.
 4. **In Settings:** choose a provider for each of the three roles (Delivery, Reviewer, CTO) from the CLIs you installed, keeping Delivery and Reviewer on different vendors, and use the connection test to check each one. Settings apply to agents you start afterwards. If you use Claude, set up its agent token as described in [Claude agent authentication](#claude-agent-authentication); if you use Gemini, follow [Gemini agent setup](#gemini-agent-setup-optional). For the optional project chat, add your OpenAI API key under *Project chat key*.
-5. **New project** (or **Adopt existing**): choose the folder (read *Help → Your Responsibility* first: agents can edit, delete and run code in that folder, so choose it deliberately and back it up), then start the three agent roles from Mission Control. If Claude or Codex asks *Do you trust this folder?*, answer it in the agent's window (**View agent**).
+5. **New project** (or **Adopt existing**): choose the folder (read *Help → Your Responsibility* first: agents can edit, delete and run code in that folder, and can change files elsewhere in your home folder too, so choose it deliberately and back up your files), then start the three agent roles from Mission Control. If Claude or Codex asks *Do you trust this folder?*, answer it in the agent's window (**View agent**).
 6. **Start the Delivery agent and choose the kind of work** (Write code, Analyze code or Write specs), then **give your first direction** in plain English. Review the requirements the agents propose and press **Go ahead** (or change them).
-7. **When the task shows "ready for your test"**, follow its test checklist: press **View app** (or **Open report** for a document), try it, then choose **Accepted** or **Not accepted**. View app starts your project by its own `start.sh` when it has one, a Streamlit page with Streamlit, and otherwise `python3 app.py`, `server.py` or `main.py`, or `npm start`.
+7. **When the task shows "ready for your test"**, follow its test checklist: press **View app** (for a Flutter phone app on a Mac, **Open on iPhone**; for a document, **Open report**), try it, then choose **Accepted** or **Not accepted**. View app starts your project by its own `start.sh` when it has one, a Streamlit page with Streamlit, and otherwise `python3 app.py`, `server.py` or `main.py`, or `npm start`.
 
 The first run needs a few sign-ins; the sections below explain each one.
 
@@ -83,7 +83,8 @@ The first run needs a few sign-ins; the sections below explain each one.
 - **A contract before any code.** The agents propose the requirements for your approval (you press Go ahead, or change them), then plan the work and an evidence contract before anything is built. The reviewer from the other AI company writes the tests first, before the builder starts, and the board proves those tests can fail (see below).
 - **A board that agents cannot directly edit.** Tasks, contracts, reviews and their backups are written only by the platform's own software; agents change them only through its governed commands. A task advances only with evidence: executed tests, failure paths, and a walk through the finished product (in a real browser when the app has a screen).
 - **Security and quality by default.** Agents are required to build in, and the reviewer checks where they apply: secrets kept out of the code, user input checked, logins that hash passwords and slow down repeated guesses, rate-limited sending endpoints, no internal errors shown to users, and a dependency check before delivery. Every app also gets one central error catch-all. A per-task **Enhanced security** option adds a threat model, security tests and a controls register (security assessment and audit preparation, not a certification or a penetration test).
-- **A write sandbox around every agent**, enforced by the operating system on macOS and Linux: agents can write only to the project, their own CLI state, caches and temporary folders, not to your other files.
+- **A sandbox around every agent**, enforced by the operating system on macOS and Linux. It keeps the platform's own records and install closed to agents. **It does not protect your other files:** every agent can change files anywhere in your home folder, and in Homebrew's and temporary folders, so that it can install and repair the tools a test needs. See [Your responsibility](#your-responsibility).
+- **Only a bug fails a review.** A new review request replaces one that is still open. A final review that the platform itself cancels for a reason that is not a bug in your app, or whose checks all passed with no verdict recorded within 20 minutes, counts as passed when the builder's own certified tests passed on that version and no check of the app failed. Your test card says so, the other release checks still apply, and you still decide.
 - **Self-healing.** A stalled or unexpectedly ended agent session is restarted for you (up to three times an hour), sign-in problems are flagged in plain words, and agents resume their saved conversation after a pause or stop.
 - **Mission Control.** A local web app to watch every project, preview the finished app, ask questions about your project (project chat uses your own OpenAI API key), accept the result, and update itself with one click.
 - **Wish list.** A third project-page view, beside Advanced, for ideas you want to keep for this project. Press Add to wish list to open the same kind of box as Give direction: give it a short title (up to 80 characters, shown in the list), write the whole wish, and attach documents or screenshots if that helps explain it (up to 5 files, 10 MB each — choosing files more than once adds to the list instead of replacing it). The list itself shows only the title, not the full wish or its attachments; press Edit to open the same kind of box again, pre-filled, where you see and can rewrite the whole wish, change its title, and add or remove its attachments. Mark a wish done (and un-done) without losing it; drag to reorder the list; or remove it after an "Are you sure?" check (removing a wish also removes anything attached to it). Press Build this on any wish to open Give direction with its words, and any of its attachments, already filled in, ready to send whenever you choose. The list is kept with the project, so it survives a reload and a restart.
@@ -193,6 +194,8 @@ Phone apps are built in Flutter. When you give a task its direction, you are ask
 No is the default the first time; after that, your last answer for this project is remembered. Choosing Yes without ticking iPhone is refused with "Choose iPhone."
 
 **iPhone needs a Mac with Xcode.** On another computer the iPhone box is disabled, with "Running an iPhone app needs a Mac with Xcode. Specs and code reviews for iPhone apps work here: choose No." A task answered Yes shows a "Phone: iPhone" chip, and before its contract is shown, NMHP itself (never an agent) proves this Mac is ready: Xcode and Flutter both answer, a simulated iPhone exists and starts, a small starter app builds, installs and opens on it with one picture kept, and everything NMHP made along the way is cleaned up (a simulator you already had open is left open; NMHP never creates or deletes a simulated phone). Any failing step shows its own "Blocked, needs you" card with *Check again*.
+
+**Trying the finished app: Open on iPhone.** On a Mac, when a Flutter app with an iOS folder is ready for your test, the test card shows **Open on iPhone**. It builds the reviewed version, uses the simulated iPhone that is already running (or starts the newest one available), installs and opens the app, and shows the iPhone window (in Device Hub with Xcode 27 and later, in the Simulator app before that). A first build can take several minutes. If anything fails, the card says why and gives a command to run the app yourself.
 
 Publishing a finished phone app to the App Store, and app signing, stay with you; NMHP does not do either.
 
@@ -398,8 +401,9 @@ Gemini runs through Google's Antigravity CLI (`agy`) on your own Google account.
 5. **First launch:** each agent window may ask you to sign in once more. The agent's sandbox keeps its own copy of the sign-in and does not use your Keychain or your
    normal sign-in files. Mission Control shows the agent as waiting for you until you do. On Linux, do this under the same account that runs the app.
 
-Agents run with `--dangerously-skip-permissions`, like the other providers, but inside the same write sandbox: they can write only to the project, the task workspace and
-Gemini's own state and cache folders; your `~/.gemini/antigravity-cli/settings.json` and `~/.gemini/config` stay protected. Antigravity CLI 1.x is what was tested;
+Agents run with `--dangerously-skip-permissions`, like the other providers, inside the same sandbox: they can write to your home
+folder and the other places listed under [Your responsibility](#your-responsibility); your `~/.gemini/antigravity-cli/settings.json`
+and `~/.gemini/config` stay protected. Antigravity CLI 1.x is what was tested;
 `bash install.sh --check` reports whether `agy` is found.
 
 ## Install
@@ -601,8 +605,19 @@ a workaround for running on a Windows PC; a Linux VM is.
 Using this software is entirely at your own risk and responsibility; it is
 provided as-is with no warranty (see LICENSE). The CLI agents can do whatever
 they need to do inside the project folder you choose — create, edit, delete,
-and run code — so choose that folder carefully, keep it under version control,
-and never point the agents at data you cannot afford to lose. Agent usage is
+and run code — **and they are not held to that folder**. On macOS and Linux every
+agent, and every test command the platform runs for it, can also change and delete
+files anywhere in your home folder (documents, other projects, shell start-up files
+and ssh keys included), in temporary folders, in Homebrew's folders and `/usr/local`
+when your account can write them, and on a Mac in the folders Flutter, Xcode and the
+iPhone simulator use. This is deliberate, so the builder and the reviewer can install
+and repair the tools a test needs. The operating system still refuses writes to the
+platform's own records and install; Claude and Gemini agents also cannot read the
+Claude sign-in file or, on a Mac, your Keychain. *Help → What The Agents Can Reach*
+has the full list, including what agents can read. Choose the folder carefully, keep
+it under version control, keep backups, and never run the agents on an account with
+data you cannot afford to lose; a separate account or a virtual machine limits the
+damage. Agent usage is
 billed to your own OpenAI/Anthropic/Google accounts. A Gemini agent's CLI can send what the agent
 reaches (not only the project folder) to Google, under Google's terms and the data-use choice you made when
 you signed in. NoMoreHappyPath is independent and not affiliated with or endorsed by OpenAI,

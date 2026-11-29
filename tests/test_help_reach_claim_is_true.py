@@ -10,6 +10,9 @@ That claim predated the move into Help; the move carried it forward and gave it
 a more prominent home. A false safety claim in user-facing copy is the exact
 failure this product is named after, so it is pinned here rather than trusted to
 stay true.
+
+It happened again: the owner's 2026-11-27 rule gave every agent the whole home folder (`environment_folders`) and this
+file went on pinning "cannot change files outside your project". The claim is now tied to the grant itself.
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ import re
 import unittest
 from pathlib import Path
 
+from harness import agent_confinement
 from harness.project_manager_page import PAGE
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -76,10 +80,23 @@ class ClaimTruthTests(unittest.TestCase):
         self.assertIn("permissions.harness_agent.filesystem=${codex_profile_table}", profile)
         self.assertIn("permissions.harness_agent.network.enabled=true", profile)
 
-    def test_help_claims_write_confinement_only_because_it_is_enforced(self):
+    def test_help_says_agents_can_write_the_home_folder_because_the_code_grants_it(self):
+        self.assertIn(str(Path.home().resolve()), agent_confinement.environment_folders())
+        self.assertIn("environment_folders()", RUNNER, "every agent launch takes that grant")
         text = help_text().lower()
-        self.assertIn("cannot change files outside your project", text)
-        self.assertIn("refused by the operating system", text)
+        self.assertIn("can change files outside your project", text)
+        self.assertIn("anywhere in your home folder", text)
+        self.assertIn("the sandbox does not protect your files", text)
+        self.assertNotIn("cannot change files outside your project", text)
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split()).lower()
+        self.assertIn("they are not held to that folder", readme.replace("*", ""))
+        self.assertNotIn("not to your other files", readme)
+        self.assertNotIn("can write only to the project", readme)
+
+    def test_help_names_what_the_operating_system_still_refuses(self):
+        text = help_text().lower()
+        self.assertIn("what the operating system still refuses", text)
+        self.assertIn("own records", text)
 
     def test_help_STILL_says_reads_are_not_confined(self):
         """The half that is not fixed must not quietly disappear from the copy.
@@ -92,6 +109,7 @@ class ClaimTruthTests(unittest.TestCase):
         self.assertIn("can still read anything you can", text)
         self.assertIn("on macos, and for codex agents on any system", text)
         self.assertIn("claude and gemini agents on linux", text)
+        self.assertNotIn("your home folder, other projects, ssh keys and tokens are not there", text)
 
     def test_help_still_credits_the_protection_that_DOES_exist(self):
         """Honest means accurate in both directions, not merely alarming."""
@@ -101,7 +119,7 @@ class ClaimTruthTests(unittest.TestCase):
 
     def test_help_does_not_invite_discounting_the_present_risk(self):
         text = help_text().lower()
-        self.assertIn("for codex agents, they are not safe from being read", text)
+        self.assertIn("treat every agent as able to read, change and delete what you can", text)
 
 
 class NoStaleNoticeTests(unittest.TestCase):
