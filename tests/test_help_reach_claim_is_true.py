@@ -93,6 +93,13 @@ class ClaimTruthTests(unittest.TestCase):
         self.assertNotIn("not to your other files", readme)
         self.assertNotIn("can write only to the project", readme)
 
+    def test_the_safety_notice_does_not_say_agents_stay_in_the_chosen_folders(self):
+        for text in (PAGE, (ROOT / "DISCLAIMER.md").read_text(encoding="utf-8")):
+            flat = " ".join(text.split()).lower()
+            self.assertIn("they are not limited to the folders you designate", flat)
+            self.assertIn("including in your home folder", flat)
+            self.assertNotIn("inside the folders you designate", flat)
+
     def test_help_names_what_the_operating_system_still_refuses(self):
         text = help_text().lower()
         self.assertIn("what the operating system still refuses", text)

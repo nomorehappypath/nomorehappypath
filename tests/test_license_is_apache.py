@@ -185,7 +185,7 @@ class GeminiLegalCoverageTests(unittest.TestCase):
 
         disclaimer = (ROOT / "DISCLAIMER.md").read_text(encoding="utf-8")
         legal = self.legal_page()
-        two = ("inside the folders you designate", "unexpected charges.")
+        two = ("They are not limited to the folders you designate", "unexpected charges.")
         three = ("The Codex CLI, Claude Code CLI, the OpenAI API", "can work with.")
         for start, end in (two, three):
             self.assertEqual(between(disclaimer, start, end), between(legal, start, end), f"notice and Legal page differ at: {start}")

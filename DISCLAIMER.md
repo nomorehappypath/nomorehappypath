@@ -17,17 +17,19 @@ The Software, and any code or other output that AI agents produce while using it
 ## 2. AI agents act autonomously — know what that means
 
 The Software orchestrates third-party artificial-intelligence agents that are
-non-deterministic and act autonomously. Inside the folders you designate they
-can create, modify, delete and execute files and commands, and they can incur
-charges or use up quota on the third-party accounts you connect (including
+non-deterministic and act autonomously. They are not limited to the folders you
+designate. There and elsewhere on your computer, including in your home folder,
+they can create, modify, delete and execute files and commands, and they can
+incur charges or use up quota on the third-party accounts you connect (including
 OpenAI, Anthropic and Google accounts and API keys). Things that have happened with tools like
 this include loss or deletion of data or code, defective or insecure output,
 unintended command execution, and unexpected charges.
 
-Practical advice: choose the folder you point the agents at carefully, keep
-it in version control, keep backups of anything you cannot afford to lose,
-review output before you rely on it, and decide for yourself what to accept
-or deploy.
+Practical advice: choose the folder you point the agents at carefully, but do
+not count on that choice to protect your other files. Keep the project in
+version control, keep backups of anything you cannot afford to lose, consider a
+separate account or a virtual machine, review output before you rely on it, and
+decide for yourself what to accept or deploy.
 
 ## 3. Third-party services
 
