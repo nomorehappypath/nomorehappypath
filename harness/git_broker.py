@@ -23,7 +23,7 @@ import shutil
 import subprocess
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
-from harness import accepted_bytes, child_process, redaction
+from harness import accepted_bytes, child_process, git_process, redaction
 from harness import platform_support
 from harness.project_context import ProjectContext, ProjectRoot, project_context
 
@@ -44,6 +44,10 @@ class BrokerError(ValueError):
 
 class AuthorizationError(BrokerError):
     """Board state does not authorize the requested operation."""
+
+
+class BrokerTimeout(BrokerError, git_process.GitTimeout):
+    """A trusted Git command did not finish within its time limit and was stopped."""
 
 
 class ReplayError(BrokerError):
@@ -80,6 +84,15 @@ def _now() -> str:
 def _safe(value: str) -> str:
     """Produce a filesystem/ref-safe slug for value by replacing unsafe characters with '-'."""
     return SAFE_COMPONENT.sub("-", str(value)).strip("-.") or "task"
+
+
+def _said(completed: subprocess.CompletedProcess) -> str:
+    """What a finished Git command printed, as text, preferring its error output."""
+    for value in (completed.stderr, completed.stdout):
+        text = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value or "")
+        if text.strip():
+            return text.strip()
+    return f"git ended with status {completed.returncode}"
 
 
 def porcelain_entries(output: str) -> list[tuple[str, list[str]]]:
@@ -533,10 +546,14 @@ class GitBroker:
                 raise BrokerError("temporary Git index is outside broker storage")
             environment["GIT_INDEX_FILE"] = str(resolved_index)
         text_mode = not isinstance(input, bytes)
-        return subprocess.run(
-            command, cwd=cwd, env=environment, input=input,
-            capture_output=True, text=text_mode, check=False,
-        )
+        try:
+            return git_process.bounded(
+                command, cwd=cwd, env=environment, input=input,
+                capture_output=True, text=text_mode, timeout=git_process.GIT_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise BrokerTimeout(
+                git_process.stopped_message(arguments, git_process.GIT_TIMEOUT_SECONDS)) from error
 
     def materialize_readonly_candidate(
         self, repository: Path, commit: str, destination: Path,
@@ -713,6 +730,102 @@ class GitBroker:
             if any(self._filter_attribute_line(line) for line in shown.stdout.splitlines() if line.strip() and not line.lstrip().startswith("#")):
                 self._raise_filter_hold(operation, path)
 
+    def _set_aside_interrupted_start(
+        self, state: Mapping[str, Any], repository: Path, workspace: Path, branch: str, label: str,
+    ) -> dict[str, str]:
+        """Rename what an interrupted branch-create left behind, so this one can start clean.
+
+        A leftover is: the board records neither the branch nor the folder; a folder with files is this
+        repository's own work copy on that branch (or one whose registration is gone); and the branch has no
+        commits of its own and is checked out nowhere else. Nothing with files or commits is ever deleted.
+        The steps run in an order whose every partial result the next call recognises. Return what was kept
+        under a new name ({"folder": ..., "branch": ...}, empty when there was nothing); raise BrokerError,
+        naming the path, for anything that is not a leftover.
+        """
+        run = lambda *arguments: self._run_git(list(arguments), cwd=repository, writable=[repository, workspace.parent])
+        branch_exists = run("show-ref", "--verify", "--quiet", branch).returncode == 0
+        listed = run("worktree", "list", "--porcelain")
+        if listed.returncode != 0:
+            raise BrokerError("could not list the repository's work folders: " + _said(listed))
+        registered: dict[str, tuple[str, str]] = {}   # real path -> (path as Git names it, branch)
+        for block in listed.stdout.split("\n\n"):
+            fields = dict(line.partition(" ")[::2] for line in block.splitlines())
+            if fields.get("worktree"):
+                registered[os.path.realpath(fields["worktree"])] = (fields["worktree"], fields.get("branch", ""))
+        place = os.path.realpath(workspace)
+        here = registered.get(place)
+        occupied = workspace.exists() and not (workspace.is_dir() and not any(workspace.iterdir()))
+        if not (branch_exists or occupied or here):
+            return {}
+
+        def refuse(why: str) -> None:
+            raise BrokerError(
+                f"task branch or worktree already exists: {why}. It was left untouched; "
+                "move it away or use another task name")
+
+        records = [
+            record for group in (state.get("task_branches", {}),
+                                 *state.get("subtask_branches", {}).values())
+            for record in group.values() if isinstance(record, Mapping)
+        ]
+        folders = [
+            *state.get("task_workspaces", {}).values(),
+            *(path for group in state.get("subtask_workspaces", {}).values() for path in group.values()),
+            *(record.get("workspace", "") for record in records),
+        ]
+        if any(path and os.path.realpath(str(path)) == place for path in folders) or any(
+            record.get("branch") == branch and os.path.realpath(str(record.get("repository", ""))) == os.path.realpath(repository)
+            for record in records
+        ):
+            refuse(f"the board already records {workspace} or {branch}")
+        for other, (shown, checked_out) in registered.items():
+            if checked_out == branch and other != place:
+                refuse(f"{branch} is checked out in {shown}")
+        if branch_exists and run("merge-base", "--is-ancestor", branch, "HEAD").returncode != 0:
+            refuse(f"{branch} has commits of its own")
+        if occupied:
+            if here and here[1] != branch:
+                refuse(f"{workspace} is a work folder for something else")
+            if not here and not self._was_work_copy_of(workspace, repository):
+                refuse(f"{workspace} holds files that are not a work copy of this repository")
+
+        stamp = f"{datetime.now(timezone.utc):%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
+        kept: dict[str, str] = {}
+        if occupied:
+            aside = workspace.with_name(f"{workspace.name}.set-aside-{stamp}")
+            os.rename(workspace, aside)
+            kept["folder"] = str(aside)
+        elif workspace.is_dir():
+            workspace.rmdir()
+        if here:
+            # Only this one registration, whose folder is now gone; a lock is what an interrupted add leaves.
+            run("worktree", "unlock", here[0])
+            removed = run("worktree", "remove", "--force", here[0])
+            if removed.returncode != 0:
+                raise BrokerError(f"could not drop the old registration of {workspace}: " + _said(removed))
+        if branch_exists:
+            name = f"harness/set-aside/{label}-{stamp}"
+            renamed = run("branch", "-m", branch.removeprefix("refs/heads/"), name)
+            if renamed.returncode != 0:
+                raise BrokerError(f"could not set {branch} aside: " + _said(renamed))
+            kept["branch"] = name
+        return kept
+
+    @staticmethod
+    def _was_work_copy_of(folder: Path, repository: Path) -> bool:
+        """Whether folder's .git file points into repository's own worktree area (Git wrote it there)."""
+        try:
+            marker = (folder / ".git").read_text(encoding="utf-8").strip()
+            dot_git = repository / ".git"
+            if dot_git.is_file():
+                dot_git = repository / dot_git.read_text(encoding="utf-8").partition(":")[2].strip()
+        except (OSError, UnicodeDecodeError):
+            return False
+        if not marker.startswith("gitdir:"):
+            return False
+        target = os.path.realpath(folder / marker.partition(":")[2].strip())
+        return os.path.dirname(target) == os.path.realpath(dot_git / "worktrees")
+
     def branch_create(self, agent_id: str, nonce: int, *, subtask: str = "") -> dict[str, Any]:
         """Create an isolated task (or subtask) branch and worktree for agent_id after consuming nonce.
 
@@ -737,9 +850,8 @@ class GitBroker:
             workspace = repository_workspaces / _safe(task)
             if subtask:
                 workspace = repository_workspaces / f"{_safe(task)}-subtasks" / _safe(subtask)
-            existing = self._run_git(["show-ref", "--verify", "--quiet", branch], cwd=repository, writable=[repository])
-            if existing.returncode == 0 or workspace.exists():
-                raise BrokerError("task branch or worktree already exists")
+            label = "-".join(_safe(part) for part in (task, subtask) if part)
+            set_aside = self._set_aside_interrupted_start(state, repository, workspace, branch, label)
             workspace.parent.mkdir(parents=True, exist_ok=True)
             base = self._identity(repository, "HEAD")
             self._refuse_tree_filter_attributes(repository, base.commit, "branch-create")
@@ -753,25 +865,28 @@ class GitBroker:
             # unrelated untracked files.  The owner repository remains
             # untouched; the patch is materialized only in the isolated task
             # worktree and must later cross stage+commit with explicit paths.
+            # Both reads are bytes (``input=b""``): file names and contents cross unchanged, whatever
+            # their encoding or line endings. A failed read must never look like "nothing to carry over".
             inherited_names = self._run_git(
-                accepted_bytes.name_only_arguments("HEAD"), cwd=repository,
-                writable=[repository],
+                accepted_bytes.name_only_arguments("HEAD", nul=True), cwd=repository,
+                writable=[repository], input=b"",
             )
-            inherited_paths = sorted(line for line in inherited_names.stdout.splitlines() if line)
+            if inherited_names.returncode != 0:
+                raise BrokerError("could not list inherited tracked candidate changes: " + _said(inherited_names))
+            inherited_paths = sorted(os.fsdecode(name) for name in inherited_names.stdout.split(b"\0") if name)
             if inherited_paths:
                 patch = self._run_git(
-                    accepted_bytes.binary_patch_arguments("HEAD", paths=inherited_paths), cwd=repository,
-                    writable=[repository],
+                    accepted_bytes.binary_patch_arguments("HEAD"), cwd=repository,
+                    writable=[repository], input=b"",
                 )
                 if patch.returncode != 0:
-                    raise BrokerError("could not capture inherited tracked candidate changes: " + (patch.stderr.strip() or patch.stdout.strip()))
+                    raise BrokerError("could not capture inherited tracked candidate changes: " + _said(patch))
                 applied = self._run_git(
                     ["apply", "--whitespace=nowarn", "-"], cwd=workspace,
-                    writable=[workspace, repository], input=patch.stdout.encode("utf-8"),
+                    writable=[workspace, repository], input=patch.stdout,
                 )
                 if applied.returncode != 0:
-                    detail = applied.stderr.decode("utf-8", errors="replace") if isinstance(applied.stderr, bytes) else applied.stderr
-                    raise BrokerError("could not materialize inherited tracked candidate changes: " + detail.strip())
+                    raise BrokerError("could not materialize inherited tracked candidate changes: " + _said(applied))
             resolved = self._identity(workspace)
             if resolved != base:
                 raise RecoveryHoldError("created worktree does not match its board-derived base")
@@ -780,6 +895,7 @@ class GitBroker:
                 "workspace": str(workspace.resolve()), "branch": branch,
                 "base_commit": base.commit, "base_tree": base.tree,
                 "inherited_tracked_paths": inherited_paths,
+                **({"set_aside": set_aside} if set_aside else {}),
             }
 
     def stage_commit(
@@ -1226,6 +1342,8 @@ class GitBroker:
                 )
             try:
                 already = accepted_bytes.verify_entries(repository, current.commit, accepted_manifest)
+            except git_process.GitTimeout:
+                raise
             except ValueError:
                 already = None
             if already is not None:
@@ -1710,6 +1828,8 @@ class GitBroker:
             if current == expected_commit:
                 try:
                     valid = self._identity(self.mirror_root, ref).tree == expected_tree
+                except git_process.GitTimeout:
+                    raise   # no answer is not a mismatch: no hold, and the audit runs again later
                 except BrokerError:
                     valid = False
             if valid:

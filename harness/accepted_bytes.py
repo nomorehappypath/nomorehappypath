@@ -10,6 +10,8 @@ import shutil
 import subprocess
 from typing import Any, Iterable
 
+from harness import git_process
+
 
 MANIFEST_VERSION = 1
 
@@ -59,10 +61,13 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     executable = shutil.which("git", path=environment.get("PATH"))
     if not executable:
         raise ValueError("git executable is unavailable")
-    result = subprocess.run(
-        [str(Path(executable).resolve()), "-c", "core.hooksPath=/dev/null", *args],
-        cwd=repo, env=environment, capture_output=True,
-    )
+    try:
+        result = git_process.bounded(
+            [str(Path(executable).resolve()), "-c", "core.hooksPath=/dev/null", *args],
+            cwd=repo, env=environment, capture_output=True, timeout=git_process.GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise git_process.GitTimeout(git_process.stopped_message(args, git_process.GIT_TIMEOUT_SECONDS)) from error
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).decode("utf-8", errors="replace").strip()
         raise ValueError(f"git {' '.join(args)} failed: {detail}")

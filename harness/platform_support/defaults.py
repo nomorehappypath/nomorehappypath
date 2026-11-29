@@ -782,7 +782,7 @@ class _FolderChooser:
         # the macOS-only refusal has to live here. Routing it through the
         # selector alone would have turned a named refusal into a
         # FileNotFoundError from a missing /usr/bin/osascript.
-        if os.uname().sysname != "Darwin":
+        if not hasattr(os, "uname") or os.uname().sysname != "Darwin":
             raise UnsupportedPlatformOperation("native folder selection")
         script = f'POSIX path of (choose folder with prompt "{prompt}")'
         try:

@@ -111,6 +111,8 @@ HOT_EVENT_BYTES = 90_000
 # on load restores from these instead of silently reinitializing over history.
 BOARD_BACKUP_EVERY_EVENTS = 50
 BOARD_BACKUP_KEEP = 8
+# The history's last number is read from the end of events.jsonl in pieces of this size, never from the whole file.
+LOG_TAIL_BYTES = 64 * 1024
 # Board events that prove an agent is alive and advancing work, so recording one
 # clears a stalled/recovering liveness. These MUST be the kinds actually emitted by
 # _event — "status_update" (a technical status note) and "task_brief_updated" (the
@@ -178,6 +180,16 @@ def _atomic_write_bytes(path: Path, payload: bytes) -> None:
     os.replace(temporary, path)
 
 
+def _write_state(path: Path, state: dict[str, Any]) -> None:
+    """Replace state.json so that a crash or power cut leaves the old file or the new one, never an empty one."""
+    temporary = path.with_suffix(".tmp")
+    with temporary.open("w", encoding="utf-8") as stream:
+        stream.write(json.dumps(state, sort_keys=True, separators=(",", ":")) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
 def board_dir(root: ProjectRoot) -> Path:
     """Return the board storage directory path for the given project root."""
     return project_context(root).storage_path("board")
@@ -230,6 +242,50 @@ def _continue_from_log(events: Path) -> dict[str, Any]:
             state["event_window_start"] = last_seq + 1
     except OSError:
         pass
+    return state
+
+
+def _log_last_sequence(events: Path) -> int:
+    """The highest event number among the last lines of the history, or 0 when there is none.
+
+    Only the end of the file is read. A half-written last line does not parse and is passed over.
+    """
+    try:
+        with events.open("rb") as stream:
+            position = stream.seek(0, os.SEEK_END)
+            tail = b""
+            while position > 0:
+                step = min(LOG_TAIL_BYTES, position)
+                position -= step
+                stream.seek(position)
+                tail = stream.read(step) + tail
+                # Unless the file's start was reached, the first piece is only the end of a longer line.
+                found = []
+                for line in tail.split(b"\n")[1 if position else 0:]:
+                    try:
+                        found.append(int(json.loads(line)["sequence"]))
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                if found:
+                    return max(found)
+    except OSError:
+        pass
+    return 0
+
+
+def _continue_past_history(root: Path, state: dict[str, Any]) -> dict[str, Any]:
+    """Never hand out an event number the history already holds.
+
+    A crash between the history append and the state save, or a restore from a backup, leaves a state that is
+    older than the history. Its counters move past the history's end and the gap is noted under
+    "behind_history" for the next writer to put on record. Project state is not rebuilt from the history.
+    """
+    history_end = _log_last_sequence(board_dir(root) / "events.jsonl")
+    next_event = int(state.get("next_event", 1))
+    if history_end >= next_event:
+        state["behind_history"] = {"saved_through": next_event - 1, "history_through": history_end}
+        state["next_event"] = history_end + 1
+        state["last_event_exported"] = max(int(state.get("last_event_exported", 0)), history_end)
     return state
 
 
@@ -299,19 +355,19 @@ def _load_or_recover_state(root: Path, allow_restore: bool) -> dict[str, Any]:
     path = _state_path(root)
     if path.exists():
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            return _continue_past_history(root, json.loads(path.read_text(encoding="utf-8")))
         except (OSError, json.JSONDecodeError):
             _log_board_recovery(root, "state.json unreadable/corrupt; attempting recovery")
             recovered = _recover_from_backup(root, allow_restore)
             if recovered is not None:
-                return recovered
+                return _continue_past_history(root, recovered)
             events = board_dir(root) / "events.jsonl"
             if events.is_file() and events.stat().st_size > 0:
                 return _continue_from_log(events)
             return _initial_state()
     recovered = _recover_from_backup(root, allow_restore)
     if recovered is not None:
-        return recovered
+        return _continue_past_history(root, recovered)
     events = board_dir(root) / "events.jsonl"
     if events.is_file() and events.stat().st_size > 0:
         _log_board_recovery(root, "state.json absent with no backup; continuing past the durable event log")
@@ -578,9 +634,16 @@ def _persist_visible_board(root: Path, state: dict[str, Any]) -> None:
     last_exported = int(state.get("last_event_exported", 0))
     new_events = [event for event in state.get("events", []) if int(event["sequence"]) > last_exported]
     if new_events:
-        with (directory / "events.jsonl").open("a", encoding="utf-8") as stream:
+        with (directory / "events.jsonl").open("a+b") as stream:
+            # A line cut short by a crash is closed first, so the next event stays readable.
+            if stream.seek(0, os.SEEK_END):
+                stream.seek(-1, os.SEEK_END)
+                if stream.read(1) != b"\n":
+                    stream.write(b"\n")
             for event in new_events:
-                stream.write(json.dumps(event, sort_keys=True) + "\n")
+                stream.write((json.dumps(event, sort_keys=True) + "\n").encode("utf-8"))
+            stream.flush()
+            os.fsync(stream.fileno())
         state["last_event_exported"] = new_events[-1]["sequence"]
     _extract_cold_state(root, state)
     hot = state.get("events", [])[-HOT_EVENT_WINDOW:]
@@ -607,6 +670,15 @@ def locked_state(
         path = _state_path(root)
         try:
             state = _seed_route_obligations(_upgrade_accepted_releases(_load_or_recover_state(root, allow_restore=True)), root)
+            behind = state.pop("behind_history", None)
+            if behind:
+                message = (
+                    "The saved project state was older than its history (saved up to event "
+                    f"{behind['saved_through']}, history up to event {behind['history_through']}), after a crash or a "
+                    "restore from a backup. Changes after the saved point were not recovered; check the latest task status"
+                )
+                _log_board_recovery(root, message)
+                _event(state, "board_state_behind_history", None, {"task": "", "message": message, **behind})
             removed, saved = _compact_task_baselines(state)
             if saved:
                 _event(state, "board_compacted", None, {
@@ -637,12 +709,7 @@ def locked_state(
                     ),
                 })
                 _persist_visible_board(root, state)
-                temp = path.with_suffix(".tmp")
-                temp.write_text(
-                    json.dumps(state, sort_keys=True, separators=(",", ":")) + "\n",
-                    encoding="utf-8",
-                )
-                os.replace(temp, path)
+                _write_state(path, state)
                 raise ProjectPausedError(
                     "project is paused; resume it before writing to the board"
                 )
@@ -672,9 +739,7 @@ def locked_state(
                     disk_matches = False
             if not disk_matches:
                 _persist_visible_board(root, state)
-                temp = path.with_suffix(".tmp")
-                temp.write_text(json.dumps(state, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
-                os.replace(temp, path)
+                _write_state(path, state)
             memory_state = state
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
@@ -696,7 +761,9 @@ def _read_state(root: Path) -> dict[str, Any]:
         fcntl.flock(lock.fileno(), fcntl.LOCK_SH)
         try:
             path = _state_path(root)
-            return _seed_route_obligations(_upgrade_accepted_releases(_load_or_recover_state(root, allow_restore=False)), root)
+            state = _load_or_recover_state(root, allow_restore=False)
+            state.pop("behind_history", None)   # a reader changes nothing; the next writer puts it on record
+            return _seed_route_obligations(_upgrade_accepted_releases(state), root)
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
@@ -2248,6 +2315,16 @@ def _broker_refusal_surface(root: ProjectRoot, agent_id: str, operation: str):
     """
     try:
         yield
+    except git_process.GitTimeout as error:
+        # Not a refusal: trying again is the remedy, so no "blocked" flag is set; the reason is put on record.
+        with locked_state(root) as state:
+            agent = state.get("agents", {}).get(agent_id)
+            if isinstance(agent, dict):
+                agent.update({"status_note": f"Git did not answer ({operation}): {error}"[:240], "last_status_at": now()})
+                _event(state, "git_timed_out", agent, {
+                    "task": agent.get("task", ""), "operation": operation, "message": str(error),
+                })
+        raise
     except BROKER_REFUSAL_ERRORS as error:
         with locked_state(root) as state:
             agent = state.get("agents", {}).get(agent_id)
@@ -7291,6 +7368,8 @@ def _run_contract_checks(root: Path, task: str, request: dict[str, Any], certifi
                         "Delivery or the CTO can skip this check with a recorded reason (contract-check-skip), or the Reviewer can correct it."
                     )
                     outcomes[item["criterion_index"]] = "did_not_run"
+                except git_process.GitTimeout:
+                    raise   # no answer from Git says nothing about the work
                 except ValueError as error:
                     if "required test executable is unavailable" in str(error) and "preflight failed" in str(error) and ";" not in str(error).split("execution: ", 1)[-1]:
                         # 2026-11-08: the program the check calls is not installed in this copy (found before the run): the check did not run.
@@ -10661,6 +10740,7 @@ def begin_task(root: Path, agent_id: str, task: str) -> dict[str, Any]:
                 agent_id, _next_broker_nonce(state, str(agent.get("session_id") or agent_id), broker),
             )
             _clear_broker_refusal(state, agent)
+            _report_set_aside(state, agent, task, branch_record)
             workspace = Path(branch_record["workspace"])
             state.setdefault("task_branches", {})[task] = branch_record
         else:
@@ -11003,6 +11083,7 @@ def bind_task_repository(root: Path, agent_id: str, repository_value: str, basel
             agent_id, _next_broker_nonce(state, str(agent.get("session_id") or agent_id), broker),
         )
         _clear_broker_refusal(state, agent)
+        _report_set_aside(state, agent, task, branch_record)
         state["task_workspaces"][task] = branch_record["workspace"]
         state.setdefault("task_branches", {})[task] = branch_record
         event = _event(state, "task_repository_bound", agent, {
@@ -11015,6 +11096,17 @@ def bind_task_repository(root: Path, agent_id: str, repository_value: str, basel
             "message": "task QA, independent review, and release are bound to an isolated broker branch in the exact target Git repository",
         })
     return event
+
+
+def _report_set_aside(state: dict[str, Any], agent: dict[str, Any], task: str, branch_record: dict[str, Any]) -> None:
+    """Put on record what the broker kept under a new name before starting this branch."""
+    kept = branch_record.get("set_aside")
+    if kept:
+        names = " and ".join(f"the {what} {name}" for what, name in sorted(kept.items()))
+        _event(state, "interrupted_start_set_aside", agent, {
+            "task": task, "set_aside": kept,
+            "message": f"An earlier start of this work was interrupted. What it left was kept as {names}; a clean start followed",
+        })
 
 
 def _task_requests(state: dict[str, Any], task: str) -> list[dict[str, Any]]:
@@ -12776,6 +12868,8 @@ def _evidence_reuse_checks(
         try:
             accepted_bytes.verify_entries(workspace, head, request["accepted_byte_manifest"])
             bytes_present = "present"
+        except git_process.GitTimeout:
+            raise   # no answer from Git is not a difference: the saved PASS stays
         except (ValueError, OSError, KeyError) as error:
             bytes_present = f"differ: {str(error)[:120]}"
         checks = [
@@ -13924,6 +14018,8 @@ def _base_carried_accepted_paths(
                 continue
             try:
                 base_entry = accepted_bytes.tree_entry(workspace, base_commit, path)
+            except git_process.GitTimeout:
+                raise
             except (OSError, ValueError):
                 base_entry = None
             if base_entry == entry:
@@ -14057,6 +14153,7 @@ def declare_subtasks(
                     developer["id"], _next_broker_nonce(state, session_key, broker), subtask=name,
                 )
                 _clear_broker_refusal(state, developer)
+                _report_set_aside(state, developer, developer["task"], branch)
                 workspaces[name] = branch["workspace"]
                 branches[name] = branch
                 existing[name].update({
@@ -17959,8 +18056,8 @@ def _execute_challenge_locked(
             contract_check_run = None if review_request.get("phase") != "final_acceptance" else _run_contract_checks(
                 root, str(review_request.get("task") or ""), review_request, reviewer_certification, "reviewer")
             revert_proof_result = _measure_revert_proof(root, str(review_request.get("task") or ""), review_request, reviewer_certification, contract_check_run)
-    except certified_execution.RetryableInterruption:
-        raise   # waiting behind a run or owner-machine activity is not a failed attempt and needs no repair reason
+    except (certified_execution.RetryableInterruption, git_process.GitTimeout):
+        raise   # waiting behind a run, owner-machine activity or a Git that did not answer is not a failed attempt
     except Exception as error:
         # D-024 (real runs 4 and Codex r3, 2026-11-22): a row that could not run in this clean run at all (a browser that cannot
         # start, a step that needs a sign-in, a run cut off) fails every execution while it stays in the ledger. Nothing about the
@@ -20634,6 +20731,8 @@ def record_release_decision(root: Path, task: str, decision: str, reason: str = 
 def _plain_acceptance_failure(detail: str) -> str:
     """Say in the owner's words why the approved work is not in main yet."""
     text = detail.strip()
+    if "did not finish within" in text and "was stopped" in text:
+        return f"Your approval is saved, but Git did not answer in time, so the app was not updated yet: {text}. Press Accept again."
     if "clean governed main worktree" in text:
         _, _, paths = text.partition(":")
         named = paths.strip() or "the list is in the board event"

@@ -98,6 +98,9 @@ def launch_problem() -> str:
     Return: the platform module's own problem description, or "" when the selected platform
     module declares no launch_problem check or that check finds nothing wrong.
     """
+    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+        # An unknown platform gets the defaults module, which declares no check: that must not read as "ready".
+        return f"NoMoreHappyPath starts agents on macOS and Linux only; this system is {sys.platform}"
     check = getattr(_selected(), "launch_problem", None)
     return check() if check else ""
 

@@ -147,7 +147,7 @@ def native_folder_selection_available() -> bool:
         platform_support.folder_chooser()
     except platform_support.UnsupportedPlatformOperation:
         return False
-    return os.uname().sysname == "Darwin"
+    return hasattr(os, "uname") and os.uname().sysname == "Darwin"
 
 
 def folder_from_typed_path(raw: str, purpose: str, *, home=None) -> str:

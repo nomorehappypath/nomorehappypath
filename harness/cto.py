@@ -317,6 +317,8 @@ def _task_artifact_gate(root: Path, task: str, repo: Path, latest_review: dict[s
                 and target_commit == reviewed_commit == repin.get("to_commit")
                 and source_tree == target_tree == repin.get("tree_hash")
             )
+        except git_process.GitTimeout:
+            raise
         except ValueError:
             repin_verified = False
     pushed = bool(head and remote_commit and head == remote_commit)
@@ -374,6 +376,8 @@ def _task_artifact_gate(root: Path, task: str, repo: Path, latest_review: dict[s
                             health_command, health_started_at, lifecycle.now(),
                             exit_code=health_code,
                         )
+        except git_process.GitTimeout:
+            raise
         except (OSError, git_broker.BrokerError) as error:
             archive_error = str(error)
     archive_source = "disposable-checkout" if archive_verified else ""
@@ -961,6 +965,8 @@ def release_check(root: Path, task: str, ledger: Path, repo: Path, profile: dict
                 and latest_review.get("mirror_commit") == mirror_commit
                 and latest_review.get("mirror_tree_hash") == mirror_tree
             )
+        except git_process.GitTimeout:
+            raise
         except ValueError:
             mirror_verified = False
         checks["mirror_candidate_verified"] = mirror_verified

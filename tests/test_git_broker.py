@@ -7,10 +7,13 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
+from harness import git_process
 from harness.git_broker import (
     AuthorizationError,
     BrokerError,
+    BrokerTimeout,
     FilterRequiredError,
     GitBroker,
     InjectedCrash,
@@ -243,6 +246,33 @@ class GitBrokerTests(unittest.TestCase):
             self.broker.branch_create("delivery", 1)
         self.assertFalse(canary.exists())
         self.assertIn("attribute-driven filter required", self.broker.holds_path.read_text(encoding="utf-8"))
+
+    def test_a_git_that_does_not_answer_the_review_copy_audit_opens_no_hold(self):
+        _, _, committed = self.create_candidate()
+        self.pin_candidate(committed)
+        self.assertEqual(self.broker.audit_mirror_records(), [])
+        journal = self.broker.transactions_path.read_bytes()
+        holds = self.broker.holds_path.read_bytes() if self.broker.holds_path.is_file() else b""
+        pipe = self.broker.mirror_root / "never-written"   # inside the copy, so the confined Git can read it
+        os.mkfifo(pipe)
+        config = self.broker.mirror_root / "config"
+        before = config.read_bytes()
+        real = self.broker._identity
+
+        def identity_with_a_hung_git(repository, revision="HEAD"):
+            # The ref itself is read first; Git stops answering on the next question about the copy.
+            config.write_bytes(before + f"[include]\n\tpath = {pipe}\n".encode())
+            return real(repository, revision)
+
+        with mock.patch.object(git_process, "GIT_TIMEOUT_SECONDS", 3), \
+                mock.patch.object(self.broker, "_identity", identity_with_a_hung_git):
+            with self.assertRaises(BrokerTimeout):
+                self.broker.audit_mirror_records()
+        config.write_bytes(before)
+        self.assertEqual(self.broker.transactions_path.read_bytes(), journal)
+        self.assertEqual(self.broker.holds_path.read_bytes() if self.broker.holds_path.is_file() else b"", holds)
+        self.assertEqual(self.broker.audit_mirror_records(), [])
+        self.assertEqual([item for item in self.broker.recover() if item.get("status") == "CTO_RECOVERY_HOLD"], [])
 
     def test_mirror_ref_is_create_only_and_object_correspondence_is_verified(self):
         _, _, committed = self.create_candidate()

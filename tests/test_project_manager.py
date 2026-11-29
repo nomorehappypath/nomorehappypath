@@ -1312,7 +1312,7 @@ class HelpPageCoverageTests(unittest.TestCase):
             "you choose which vendor plays each role",
             "Your Responsibility, And What The Agents Can Do",
             "entirely your own responsibility",
-            "be careful which folder you point them at",
+            "do not count on that choice to protect your other files",
             "Legal — Apache 2.0, and a Safety Notice",
             "adds no conditions to the license",
             "DISCLAIMER",
