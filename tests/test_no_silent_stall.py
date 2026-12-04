@@ -323,15 +323,22 @@ class GuardTests(_Stall):
             state["agents"][agent["id"]]["task"] = board.AWAITING_OWNER_DIRECTION
         self.assertEqual(self.plan(), [])
 
-    def test_a_reviewer_lease_exempts_only_while_it_is_current_and_bounded(self):
+    def test_a_reviewer_lease_exempts_while_the_board_runs_its_check_however_long(self):
         session, agent, _ = self.reviewer()
         self.silent(agent["id"], self.window + 60)
         with board.locked_state(self.root) as state:
             state["agents"][agent["id"]]["review_execution"] = {"active": True, "request_id": "review-1", "command": "pytest", "started_at": _ago(120), "last_heartbeat_at": _ago(2)}
         self.assertEqual(self.plan(), [], "a live execution lease is respected")
+        with board.locked_state(self.root) as state:   # 2026-12-03: 41 minutes into its own certified run the Reviewer was called stuck
+            state["agents"][agent["id"]]["review_execution"]["started_at"] = _ago(55 * 60)
+        self.assertEqual(self.plan(), [], "a check the board is still running is not a stall, however long it has run")
+        with board.locked_state(self.root) as state:   # it said "blocked" while its own run was going: still not a stall, no pause
+            state["agents"][agent["id"]].update({"status": "blocked", "status_note": "CTO: the board worker is busy", "blocked_since": _ago(self.window + 600)})
+        self.assertEqual(self.plan(), [], "an agent that says blocked during its own run is not escalated")
         with board.locked_state(self.root) as state:
-            state["agents"][agent["id"]]["review_execution"]["started_at"] = _ago(self_heal.STALL_LEASE_MAX_SECONDS + 60)
-        self.assertEqual([a["action"] for a in self.plan()], ["stall_wake"], "a check running past the bound is a stall, not an exemption")
+            state["agents"][agent["id"]]["status"] = "working"
+            state["agents"][agent["id"]]["review_execution"]["last_heartbeat_at"] = _ago(board.REVIEW_EXECUTION_STALE_SECONDS + 60)
+        self.assertEqual([a["action"] for a in self.plan()], ["stall_wake"], "a run the board no longer keeps alive stops exempting its agent")
 
     def test_a_session_that_never_started_belongs_to_the_launch_failure_card(self):
         session = control.create(self.root, "codex_delivery", settings_override=old_settings())

@@ -51,10 +51,11 @@ MAX_ACTIONS_PER_HOUR = 3
 WAKES_WITHOUT_PROGRESS = 2
 SIGN_IN_WORDS = ("login", "log in", "sign in", "signed out", "logged out", "401", "out of quota")
 STALL_ROLES = set(board.DEVELOPER_ROLES) | {"qa", "cto"}
-# A long executable check keeps its owner exempt from the ladder only this long
-# (plan check 2026-10-15 finding 4): a lease heartbeat proves the wrapper lives,
-# not that the command advances.
-STALL_LEASE_MAX_SECONDS = 30 * 60
+# A long executable check keeps its owner exempt from the ladder while the board itself is running it (a current lease
+# heartbeat). The command's own time limit (certified_execution.TEST_COMMAND_SECONDS) is the only clock: a run that hangs is
+# ended by the board there, with a result. Until 2026-12-03 the exemption ended after 30 minutes, although one test command may
+# run 60: the owner's project was paused by the harness 41 minutes into the Reviewer's own certified run ("the Reviewer has been
+# blocked ... and nobody could clear it").
 RECOVERY_CREATE_GRACE_SECONDS = 120
 # A live terminal that printed something this recently is busy, not silent (2026-10-27: three false "has not checked the
 # board" warnings while the Delivery Agent read a large codebase). The same answer (agent_activity) is used by the board
@@ -520,9 +521,7 @@ def _stall_blocked(state: dict[str, Any], agent: dict[str, Any], session: dict[s
         for card in (state.get("owner_actions") or {}).values()
     ):
         return True
-    execution = agent.get("review_execution") if isinstance(agent.get("review_execution"), dict) else {}
-    started = _age(execution.get("started_at"), current)
-    if board._review_execution_is_current(agent) and (started is None or started < STALL_LEASE_MAX_SECONDS):
+    if board._review_execution_is_current(agent):
         return True
     return board._review_authoring_lease_current(state, agent, current)
 

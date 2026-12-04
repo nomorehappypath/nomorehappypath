@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from harness.board_surface import (
-    ENDPOINT_ENV, MAX_ARTIFACT_BYTES, PROTOCOL_ENV, PROTOCOL_VERSION, TOKEN_ENV,
+    ENDPOINT_ENV, LONG_BOARD_OPERATIONS, LONG_COMMAND_CLIENT_SECONDS, MAX_ARTIFACT_BYTES, PROTOCOL_ENV, PROTOCOL_VERSION, TOKEN_ENV,
 )
 
 
@@ -416,6 +416,7 @@ def invoke(argv: list[str]) -> int:
     if state != "active":
         print("error: authenticated board environment is incomplete", file=sys.stderr)
         return 2
+    arguments: list[str] = []
     try:
         arguments = _strip_context_arguments(list(argv))
         if not arguments or arguments[0].startswith("-"):
@@ -429,7 +430,10 @@ def invoke(argv: list[str]) -> int:
         arguments, artifacts = _prepare_artifacts(arguments[0], arguments)
         # A screen script has its own 90 second run budget plus bounded browser start and clean-up waits; the
         # agent must not give up (and rerun clicks) while it is still running.
-        timeout = 3600 if arguments[0] in {"request-review", "run-walk"} else 360 if arguments[0] in {"execute-challenge", "record-release", "collect-build"} else 240 if arguments[0] == "screen-script" else 30
+        # A command that runs the project's tests is waited for as long as those tests may run (2026-12-03: 360 seconds for
+        # execute-challenge told a Reviewer "busy" six minutes into its own hour-long run).
+        timeout = (LONG_COMMAND_CLIENT_SECONDS if arguments[0] in LONG_BOARD_OPERATIONS else 3600 if arguments[0] == "run-walk"
+                   else 360 if arguments[0] in {"record-release", "collect-build"} else 240 if arguments[0] == "screen-script" else 30)
         attempts = POLL_TRANSPORT_ATTEMPTS if arguments[0] == "poll" else 1
         value = None
         for attempt in range(attempts):
@@ -462,7 +466,12 @@ def invoke(argv: list[str]) -> int:
     except HTTPError as error:
         print(f"error: {_error_message(error)}", file=sys.stderr)
     except WorkerTransportError:
-        print("error: authenticated board worker is unavailable or temporarily busy", file=sys.stderr)
+        if arguments and arguments[0] in LONG_BOARD_OPERATIONS:
+            # the wait ended, not the run: saying "busy" here made an agent resend its run and report itself blocked
+            print(f"error: no answer yet from the board for {arguments[0]}. If the board accepted it, it is still running there and is "
+                  "not lost: do not report blocked. Send the same command once more to learn whether it is still running.", file=sys.stderr)
+        else:
+            print("error: authenticated board worker is unavailable or temporarily busy", file=sys.stderr)
     except ArtifactError as error:
         print(f"error: {error}", file=sys.stderr)
     except (ValueError, json.JSONDecodeError):

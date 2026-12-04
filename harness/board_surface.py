@@ -22,6 +22,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -239,8 +240,24 @@ CONCURRENT_BOARD_OPERATIONS = {
 # 2026-11-26: `hook-event` (every agent tool call asks it first; fail closed) and `register` (a new terminal, before its CLI
 # starts) waited behind a 43-minute certified check: every agent was frozen, the CTO went silent and its restarts died
 # "busy". Both only take the durable state lock briefly.
+# 2026-12-03 (the owner's project): while a Reviewer's certified run held the queue for an hour, the CTO could not record its
+# judgment, route a note to the Reviewer or record the owner's waiver ("the board refuses writes while that run is going"), and
+# the owner carried the messages between the two terminals by hand. These writes only take the durable state lock briefly.
 SHORT_BOARD_OPERATIONS = {"status", "recover", "findings", "snapshot", "view", "machine-status", "reference",
-                          "hook-event", "register"}
+                          "hook-event", "register",
+                          "cto-disposition", "owner-action", "owner-action-done", "ask-owner", "record-finding", "finding-triage",
+                          "finding-resolved", "finding-route-around", "deliverable-waived", "offline"}
+# The commands that run a project's tests: one may run as long as its tests are allowed to (certified_execution.TEST_COMMAND_SECONDS
+# each). The agent's own command waits this long for the answer (board_client), and the gateway knows the agent stopped waiting
+# when a run outlived it. 2026-12-03: the wait was 360 seconds; the Reviewer was told "busy" six minutes into its own run, sent
+# the run again behind itself, reported itself blocked, and the project was paused.
+LONG_BOARD_OPERATIONS = {"request-review", "execute-challenge"}
+LONG_COMMAND_CLIENT_SECONDS = 7200
+STILL_RUNNING = ("your earlier {operation} is still running on the board (accepted {since} UTC). It is not lost and you are not "
+                 "blocked: do not send it again and do not report blocked. The board tells you in this terminal when it has "
+                 "ended; then send {operation} once more to read the result (finished checks are reused, not run again).")
+RUN_ENDED = ("[SYSTEM CONTROL run-ended] Your {operation} has ended on the board after you stopped waiting for its answer. "
+             "Send the same {operation} once more now to read the result: finished checks are reused, not run again.")
 # A refused read changes nothing, so it never opens a hold (backlog #15).
 READ_ONLY_BOARD_OPERATIONS = {"findings", "snapshot", "view", "contract-checks", "retained-plan", "reference", "project-history"}
 
@@ -544,6 +561,10 @@ def _project_command_lock(project: str) -> threading.Lock:
     """Return the shared command-serialization lock for project, creating it if needed."""
     with _PROJECT_COMMAND_LOCKS_GUARD:
         return _PROJECT_COMMAND_LOCKS.setdefault(project, threading.Lock())
+
+
+# (project, session, operation) of each long command in flight -> when it was accepted and whether its agent asked again.
+_RUNNING_LONG_COMMANDS: dict[tuple[str, str, str], dict[str, Any]] = {}
 
 
 def _project_nonce_lock(project: str) -> threading.Lock:
@@ -1337,19 +1358,35 @@ class CommandGateway:
         recorded = False     # a command that ran and succeeded may have recorded the stored evidence: it stays even when its
         try:                 # answer cannot be read (2026-11-04: deleting it then left a review nobody could claim)
             execution_arguments = self._artifact_arguments(arguments, stored)
+            running_key = (self.authority.project_id, identity.session_id, operation) if operation in LONG_BOARD_OPERATIONS else None
+            if running_key is not None:
+                with _PROJECT_COMMAND_LOCKS_GUARD:
+                    earlier = _RUNNING_LONG_COMMANDS.get(running_key)
+                    if earlier is not None:
+                        earlier["asked_again"] = True
+                    else:
+                        _RUNNING_LONG_COMMANDS[running_key] = {"since": started_at, "clock": time.monotonic(), "asked_again": False}
+                if earlier is not None:
+                    # The agent stopped waiting and sent the command again: a plain answer at once, never a second run queued behind
+                    # the first and never "busy". Not a counted refusal (nothing is wrong with the command).
+                    raise SurfaceProtocolError(STILL_RUNNING.format(operation=operation, since=str(earlier["since"])[11:16]))
             try:
                 if operation in CONCURRENT_BOARD_OPERATIONS:
                     output = self._execute_concurrent(operation, execution_arguments)
                 elif operation in SHORT_BOARD_OPERATIONS:
                     output = self._execute_serialized(execution_arguments)
                 else:
-                    with self.thread_lock:
-                        with self.execution_lock_path.open("a+", encoding="utf-8") as execution_lock:
-                            fcntl.flock(execution_lock.fileno(), fcntl.LOCK_EX)
-                            try:
-                                output = self._execute_serialized(execution_arguments)
-                            finally:
-                                fcntl.flock(execution_lock.fileno(), fcntl.LOCK_UN)
+                    try:
+                        with self.thread_lock:
+                            with self.execution_lock_path.open("a+", encoding="utf-8") as execution_lock:
+                                fcntl.flock(execution_lock.fileno(), fcntl.LOCK_EX)
+                                try:
+                                    output = self._execute_serialized(execution_arguments)
+                                finally:
+                                    fcntl.flock(execution_lock.fileno(), fcntl.LOCK_UN)
+                    finally:
+                        if running_key is not None:
+                            self._long_command_ended(running_key, identity.session_id, operation)
             except _GarbledAnswer:
                 recorded = True       # the board finished (exit 0); only its answer was unreadable
                 raise
@@ -1381,6 +1418,18 @@ class CommandGateway:
         finally:
             if stored and not recorded:
                 self._cleanup_artifacts(stored)
+
+    def _long_command_ended(self, running_key: tuple[str, str, str], session_id: str, operation: str) -> None:
+        """A long command left the board: forget it, and tell its agent when the agent is no longer waiting for the answer
+        (it asked again meanwhile, or the run outlived the agent's own wait). Never fails the command."""
+        with _PROJECT_COMMAND_LOCKS_GUARD:
+            entry = _RUNNING_LONG_COMMANDS.pop(running_key, None) or {}
+        if not (entry.get("asked_again") or time.monotonic() - float(entry.get("clock") or time.monotonic()) >= LONG_COMMAND_CLIENT_SECONDS):
+            return
+        try:
+            control.enqueue_instruction(self.context, session_id, RUN_ENDED.format(operation=operation), source="run-ended")
+        except (OSError, ValueError):
+            pass   # the terminal is gone or the project is paused: the next poll or resume carries the work on
 
     def _execute_serialized(self, arguments: list[str]) -> Any:
         """Run board.main with arguments under the long-command serialization path.

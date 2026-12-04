@@ -25,10 +25,10 @@ from tests.test_gemini_capabilities import write_agy
 PROBE = r"""
 <script>
 (async () => {
-  const wait = async (test, tries = 600) => { for (let i = 0; i < tries && !test(); i++) await new Promise(r => setTimeout(r, 100)); return test(); };  // 60 s: /api/settings runs CLI capability probes, slow under full-suite load
+  const wait = async (test, tries = 600) => { for (let i = 0; i < tries && !test(); i++) await new Promise(r => setTimeout(r, 100)); if (!test()) result.timedOut.push(String(test)); return test(); };  // 60 s: /api/settings runs CLI capability probes, slow under full-suite load
   const q = s => document.querySelector(s);
   const visible = node => Boolean(node) && node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0;
-  const result = {steps: []};
+  const result = {steps: [], timedOut: []};
   const post = () => fetch('/__probe__', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(result)});
   try {
     await wait(() => /Delivery/.test(q('#codex')?.textContent || '') && !q('#codex').disabled);
@@ -93,8 +93,9 @@ PROBE = r"""
     // 6. Cancel launches with Settings' values
     q('#codex').click();
     await wait(() => q('#color-dialog').open && !q('#launch-provider').disabled);
+    q('#notice').textContent = '';  // this launch can word its notice exactly like the last one, so wait for it to be written again
     q('#color-cancel').click();
-    await wait(() => /CODEX Delivery Agent launch requested/.test(q('#notice').textContent) && q('#notice').textContent !== result.untouchedLaunchNotice);
+    await wait(() => /CODEX Delivery Agent launch requested/.test(q('#notice').textContent));
     result.cancelNotice = q('#notice').textContent;
   } catch (error) { result.error = String(error && error.stack || error); }
   await post();
@@ -162,6 +163,7 @@ class LaunchChoiceDialogRenderedTests(unittest.TestCase):
     def _check(self, reading: dict) -> None:
         dump = json.dumps(reading, indent=2, ensure_ascii=False, default=str)
         self.assertNotIn("error", reading, dump)
+        self.assertEqual(reading["timedOut"], [], "a step the page waited for never happened: " + dump)
         self.assertTrue(reading["reviewerDialog"]["choiceHidden"], dump)
         self.assertEqual(reading["reviewerDialog"]["title"], "Choose terminal color", dump)
         self.assertEqual(reading["loading"]["origin"], "Loading Settings…", dump)
