@@ -154,7 +154,21 @@ def attachment_picks_script(session_id: str, agent_id: str) -> str:
   const saved=dashboard.state.owner_directions['{session_id}'];
   openOwnerMessageDialog('{agent_id}','clarification'); await pause(200);
   const reopened=document.querySelector('#owner-message-dialog').open,afterReopen=names(),heldAfterReopen=held();
+  // Owner 2026-12-04: the not-accepted form keeps several files the same way.
+  document.querySelector('#owner-message-dialog').close(); openDecisionDialog('some-task'); await pause(100);
+  const dInput=document.querySelector('#decision-attachments'),dList=document.querySelector('#decision-attachments-list');
+  const dNames=()=>Array.from(dList.querySelectorAll('li')).map(item=>item.firstChild.textContent.trim());
+  const dHeld=()=>Array.from(dInput.files).map(file=>file.name);
+  async function dPick(...files){{const transfer=new DataTransfer();for(const file of files)transfer.items.add(file);dInput.files=transfer.files;dInput.dispatchEvent(new Event('change',{{bubbles:true}}));await pause(50);}}
+  await dPick(first); await dPick(second); await dPick(second); await dPick(third);
+  const decisionAfterPicks=dNames(),decisionHeld=dHeld();
+  const decisionListVisible=dList.getBoundingClientRect().height>0;
+  dList.querySelectorAll('.decision-attachment-remove')[0].click(); await pause(50);
+  const decisionAfterRemove=dNames(),decisionHeldAfterRemove=dHeld();
+  document.querySelector('#decision-dialog').close(); openDecisionDialog('some-task'); await pause(100);
+  const decisionAfterReopen=dNames(),decisionHeldAfterReopen=dHeld();
   await fetch('/__layout_result__',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{
+    decisionAfterPicks,decisionHeld,decisionListVisible,decisionAfterRemove,decisionHeldAfterRemove,decisionAfterReopen,decisionHeldAfterReopen,
     afterFirst,afterSecond,heldAfterSecond,afterRepeat,afterThird,afterRemove,heldAfterRemove,listVisible,
     savedNames:(saved?.attachments||[]).map(item=>item.display_name),reopened,afterReopen,heldAfterReopen,
   }})}});
@@ -352,6 +366,13 @@ class LongDirectiveUITests(unittest.TestCase):
             self.assertTrue(result["reopened"])
             self.assertEqual(result["afterReopen"], [])
             self.assertEqual(result["heldAfterReopen"], [])
+            self.assertEqual(result["decisionAfterPicks"], ["first.md", "second.md", "third.txt"], "the not-accepted form must add a second pick to the first")
+            self.assertEqual(result["decisionHeld"], ["first.md", "second.md", "third.txt"])
+            self.assertTrue(result["decisionListVisible"])
+            self.assertEqual(result["decisionAfterRemove"], ["second.md", "third.txt"])
+            self.assertEqual(result["decisionHeldAfterRemove"], ["second.md", "third.txt"])
+            self.assertEqual(result["decisionAfterReopen"], [])
+            self.assertEqual(result["decisionHeldAfterReopen"], [])
         finally:
             server.shutdown(); thread.join(timeout=3); server.server_close()
 
