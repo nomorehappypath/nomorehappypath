@@ -468,6 +468,41 @@ def _area(facts: dict[str, Any]) -> str:
     return f" (work area {min(facts['total'], facts['passed_subtasks'] + 1)} of {facts['total']})"
 
 
+def _repair_after_feedback(state: dict[str, Any], task: str, facts: dict[str, Any]) -> tuple[str, str]:
+    """(Now, Next) after the owner's Not accepted: which of the three steps the repair is at (owner 2026-12-04).
+
+    Read from what the board already records: the decision's time, the reviews requested after it, and the builder's latest note."""
+    decided = str(_dict(_dict(state.get("release_decisions")).get(task)).get("recorded_at") or "")
+    later = [r for r in ordered_reviews(facts["reviews"]) if str(r.get("requested_at") or "") > decided]
+    latest = later[-1] if later else None
+    status = str(latest.get("status") or "") if latest else ""
+
+    def timed(started: Any) -> str:
+        words = elapsed_words(started)
+        return f" ({words})" if words else ""
+
+    head = "Repairing after your feedback"
+    whole = bool(latest) and latest.get("phase") == "final_acceptance"   # only the review of the whole fix leads to a new version
+    fix = "the fix" if whole else "one part of the fix"
+    if status == "passed" and whole:
+        return f"{head} — step 3 of 3: the review of the fix passed. The version for you to try is being prepared.", "Next: it is yours to try again."
+    if status == "claimed":
+        return (f"{head} — step 2 of 3: the reviewer is testing {fix}{timed(latest.get('claimed_at'))}.",
+                "Next: its result. If it passes it is yours to try again; if not, the builder fixes it first." if whole
+                else "Next: its result, then the rest of the fix and a review of the whole.")
+    if latest and status not in ("failed", "passed"):
+        return (f"{head} — step 2 of 3: {fix} is built and sent for review{timed(latest.get('requested_at'))}. The reviewer has not started testing yet.",
+                "Next: the reviewer tests it, then it is yours to try again." if whole else "Next: the reviewer tests it, then the rest of the fix and a review of the whole.")
+    since = str(latest.get("completed_at") or "") if latest else decided
+    brief = _dict(_dict(state.get("task_briefs")).get(task))
+    note = _short(brief.get("update")) if brief.get("update") and str(brief.get("updated_at") or "") > since else ""
+    what = ("step 1 of 3: one part of the fix passed its review and the builder is making the rest" if status == "passed"
+            else f"back to step 1 of 3: the review of {fix} found a problem and the builder is fixing it" if latest
+            else "step 1 of 3: the builder is making the fix from your reason and files")
+    return (f"{head} — {what}{timed(since)}." + (f" Latest from the builder: {note}" if note else ""),
+            "Next: a new review (step 2), then it is yours to try again (step 3).")
+
+
 def sentences(state: dict[str, Any], task: str, step: int, g: dict[str, Any], facts: dict[str, Any]) -> tuple[str, str]:
     """(Now, Next): one plain sentence each for the ordinary course of work."""
     review = g.get("review") or {}
@@ -497,7 +532,7 @@ def sentences(state: dict[str, Any], task: str, step: int, g: dict[str, Any], fa
         return f"The reviewer is testing {scope} on the last retry.", "Next: its result. If it still fails the part is reported as not finished."
     if step == 19:
         if g["status"] == "OWNER REJECTED / REPAIR REQUIRED":
-            return "Repairing after your feedback. The builder is using your reason and files.", "Next: a new review, then it is yours to try again."
+            return _repair_after_feedback(state, task, facts)
         count = _blockers(state, task)
         what = f"the {_plural(count, 'problem')} the reviewer found" if count else "what the reviewer found"
         return f"The builder is fixing {what}.", "Next: a new review round, then it is yours to try."

@@ -125,6 +125,42 @@ class GateToStepTests(unittest.TestCase):
         self.assertFalse(rejected["needs_owner"])
         self.assertFalse(rejected["accepted"])
 
+    def test_the_repair_after_not_accepted_says_which_step_it_is_at(self):
+        """Owner 2026-12-04: one fixed sentence for the whole repair told him nothing; the board knows the step."""
+        def rejected(requests=(), **extra):
+            return built(state(requests=list(requests), releases={TASK: {"status": "VISUAL_TEST_REQUIRED"}},
+                               release_decisions={TASK: {"decision": "not_accepted", "recorded_at": "2026-10-27T12:00:00+00:00"}}, **extra))
+        old_pass = request("r1", "passed", phase="final_acceptance", completed_at="2026-10-27T10:30:00+00:00")
+        def later(status, **extra):
+            return request("r2", status, phase="final_acceptance", requested_at="2026-10-27T12:20:00+00:00", **extra)
+
+        fixing = rejected([old_pass], task_briefs={TASK: {"update": "The new layout is in place.", "updated_at": "2026-10-27T12:10:00+00:00"}})
+        self.assertEqual((fixing["gate"], fixing["step"]), ("OWNER REJECTED / REPAIR REQUIRED", 19))
+        self.assertIn("step 1 of 3", fixing["now"], "a review from before the decision must not count")
+        self.assertIn("Latest from the builder: The new layout is in place.", fixing["now"])
+        stale_note = rejected([old_pass], task_briefs={TASK: {"update": "Old note.", "updated_at": "2026-10-27T11:00:00+00:00"}})
+        self.assertNotIn("Old note", stale_note["now"])
+
+        waiting = rejected([old_pass, later("open")])
+        self.assertIn("step 2 of 3", waiting["now"])
+        self.assertIn("has not started testing yet", waiting["now"])
+        testing = rejected([old_pass, later("claimed", claimed_at="2026-10-27T12:25:00+00:00")])
+        self.assertIn("step 2 of 3: the reviewer is testing the fix", testing["now"])
+        self.assertIn("so far", testing["now"])
+        failed = rejected([old_pass, later("failed", completed_at="2026-10-27T12:40:00+00:00")])
+        self.assertIn("back to step 1 of 3", failed["now"])
+        self.assertIn("found a problem", failed["now"])
+        passed = rejected([old_pass, later("passed", completed_at="2026-10-27T12:40:00+00:00")])
+        self.assertIn("step 3 of 3", passed["now"])
+        part = rejected([old_pass, request("r2", "passed", phase="chunk", requested_at="2026-10-27T12:20:00+00:00", completed_at="2026-10-27T12:40:00+00:00")])
+        self.assertIn("step 1 of 3: one part of the fix passed", part["now"], "a passed part is not the end of the repair (review R1-1)")
+        self.assertNotIn("step 3", part["now"])
+        part_testing = rejected([old_pass, request("r2", "claimed", phase="chunk", requested_at="2026-10-27T12:20:00+00:00")])
+        self.assertIn("testing one part of the fix", part_testing["now"])
+        for view in (fixing, waiting, testing, failed, passed, part, part_testing):
+            self.assertFalse(view["needs_owner"])
+            self.assertTrue(view["now"].startswith("Repairing after your feedback"))
+
     def test_step_26_is_done_only_when_the_merge_is_recorded(self):
         saved_only = built(state(release_decisions={TASK: {"decision": "accepted", "git_acceptance": {"status": "failed"}}}))
         self.assertEqual((saved_only["gate"], saved_only["step"], saved_only["needs_owner"], saved_only["accepted"]), ("ACCEPT SAVED, NOT IN MAIN YET", 26, True, False))
