@@ -24,6 +24,9 @@ from tests.environment_support import require_loopback
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "run_managed_agent.sh"
+# The runner starts Python dozens of times before it launches the (fake) agent: about 1 s on a quiet Mac, 6 to 7 s on a busy
+# one. This limit only stops a runner that hangs; 5 s failed the v0.34.7 and v0.34.8 release runs with nothing wrong.
+RUNNER_SECONDS = 60
 
 
 def free_port():
@@ -95,7 +98,7 @@ class ControlTests(unittest.TestCase):
                 env=environment,
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=RUNNER_SECONDS,
             )
             self.assertEqual(process.returncode, 0, process.stderr)
             self.assertEqual(working_directory.read_text(encoding="utf-8").strip(), str(root))
@@ -120,7 +123,7 @@ class ControlTests(unittest.TestCase):
             environment = {**os.environ, "HARNESS_CODEX_BIN": str(fake_codex), "HARNESS_CAPTURE": str(capture)}
             process = subprocess.run(
                 ["bash", str(RUNNER), "--root", str(root), "--session-id", session["id"], "--kind", session["kind"], *auth_arguments(root, session)],
-                env=environment, capture_output=True, text=True, timeout=5,
+                env=environment, capture_output=True, text=True, timeout=RUNNER_SECONDS,
             )
             self.assertEqual(process.returncode, 0, process.stderr)
             prompt = capture.read_text(encoding="utf-8")
@@ -167,7 +170,7 @@ class ControlTests(unittest.TestCase):
                 },
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=RUNNER_SECONDS,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertEqual(working_directory.read_text(encoding="utf-8").strip(), str(code))
@@ -216,7 +219,7 @@ class ControlTests(unittest.TestCase):
                 },
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=RUNNER_SECONDS,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             prompt = capture.read_text(encoding="utf-8")
@@ -280,7 +283,7 @@ class ControlTests(unittest.TestCase):
                 },
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=RUNNER_SECONDS,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertFalse(profile_sentinel.exists())
@@ -328,7 +331,7 @@ class ControlTests(unittest.TestCase):
                 },
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=RUNNER_SECONDS,
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertEqual(
@@ -1052,7 +1055,7 @@ class ControlTests(unittest.TestCase):
                         },
                         capture_output=True,
                         text=True,
-                        timeout=5,
+                        timeout=RUNNER_SECONDS,
                     )
                     self.assertEqual(completed.returncode, 0, completed.stderr)
                     arguments = capture.read_text(encoding="utf-8")
