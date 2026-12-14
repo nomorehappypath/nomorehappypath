@@ -5891,6 +5891,9 @@ def request_release_environment_checks(root: Path) -> None:
     wanted = []
     missing, tell = [], []
     for task, review in unreleased_final_passes(state):
+        if owner_decided_release(state, review):
+            _set_aside_leftover_edits(root, state, task, review)
+            continue
         needs = (((state.get("environment_checks") or {}).get(task) or {}).get("needs"))
         if not needs:
             if not any(a.get("status") == "open" and a.get("card_key") == f"setup:{task}:release:missing"
@@ -5927,10 +5930,77 @@ def request_release_environment_checks(root: Path) -> None:
     environment_check.run_due(root)
 
 
+def owner_decided_release(state: dict[str, Any], review: dict[str, Any] | None) -> bool:
+    """The owner himself released exactly this reviewed version (he closed its findings, or chose Take what you have).
+
+    Owner 2026-12-14 (fintekminds_nmhp, feed-connections): he closed the only finding and the board recorded the release, then
+    the release setup check refused the version over one edited file the builder had left behind, a restarted builder committed
+    again, and two more reviews ran. His decision is final: nothing NMHP checks afterwards holds that version."""
+    waiver = owner_review_waiver_for(state, review)
+    return waiver is not None and waiver.get("kind") != CANCELLED_REVIEW_PASS_KIND
+
+
+def owner_release_stands(state: dict[str, Any], agent_id: str) -> str:
+    """Why this builder's task takes no new review ("" when it does): the owner released its version himself and has not spoken on
+    the task since (no new direction, no accept / not-accepted answer on the release). Owner 2026-12-14: after his decision a
+    restarted builder committed again and two more reviews ran on a product he had already released. Read from his waiver itself,
+    so it holds before and after the release is prepared (Codex R1-1)."""
+    task = str(((state.get("agents") or {}).get(agent_id) or {}).get("task") or "")
+    waiver = (state.get("owner_review_waivers") or {}).get(task) if task else None
+    request = (state.get("qa_requests") or {}).get(str((waiver or {}).get("request_id") or "")) if isinstance(waiver, dict) else None
+    if not owner_decided_release(state, request):
+        return ""
+    finals = [r for r in (state.get("qa_requests") or {}).values() if r.get("task") == task and r.get("phase") == "final_acceptance"]
+    if any((int(r.get("cycle") or 0), str(r.get("requested_at") or "")) > (int(request.get("cycle") or 0), str(request.get("requested_at") or "")) for r in finals):
+        return ""       # a later final review exists (boards from before this rule): his decision was on an earlier version
+    decided_at = str(waiver.get("at") or "")
+    if any(event.get("kind") in {"owner_direction_received", "owner_direction_transferred"} and event.get("task") == task
+           and str(event.get("at") or "") > decided_at for event in state.get("events", [])):
+        return ""
+    if str(((state.get("release_decisions") or {}).get(task) or {}).get("recorded_at") or "") > decided_at:
+        return ""
+    return (f"the owner released version {str(request.get('reviewed_commit') or '')[:12]} of {task} himself, and that decision is final: "
+            "no new review is taken on this task and its work is not changed further, unless he gives a new direction. "
+            "NMHP sets aside any edit left in the work folder and sends that version out. USER ACTION: None.")
+
+
+def _set_aside_leftover_edits(root: Path, state: dict[str, Any], task: str, review: dict[str, Any]) -> None:
+    """Edits the builder left uncommitted on the version the owner released are put in a git stash of the task's work folder
+    (kept, never deleted), so the release goes out as the version he decided on. Nothing is touched when the folder is on
+    another version."""
+    workspace = str((state.get("task_workspaces") or {}).get(task) or "")
+    reviewed = str(review.get("reviewed_commit") or "")
+    if not workspace or not reviewed or not Path(workspace).is_dir():
+        return
+    try:
+        head = git_process.run(["git", "rev-parse", "HEAD"], cwd=workspace, capture_output=True, text=True, timeout=20, check=False)
+        if head.returncode != 0 or head.stdout.strip() != reviewed:
+            return
+        status = git_process.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=workspace,
+                                 capture_output=True, text=True, timeout=30, check=False)
+        files = sorted(line[3:] for line in status.stdout.splitlines() if line.strip())
+        if status.returncode != 0 or not files:
+            return
+        label = f"NMHP: edits left after the owner released {reviewed[:12]}"
+        done = git_process.run(["git", "stash", "push", "-m", label], cwd=workspace, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError, git_process.GitTimeout):
+        return
+    if done.returncode != 0:
+        return
+    with locked_state(root) as locked:
+        _event(locked, "leftover_edits_set_aside", None, {
+            "task": task, "head_commit": reviewed, "files": files[:50],
+            "message": (f"{task}: {len(files)} edited file(s) the builder left behind were set aside (kept in the work folder's git "
+                        f"stash as \"{label}\"); the version you released, {reviewed[:12]}, goes out unchanged"),
+        })
+
+
 def environment_release_status(state: dict[str, Any], task: str, review: dict[str, Any] | None) -> tuple[bool, list[str]]:
     """The release-time product check: (ready, problems). A task with no setup list, or whose setup check has not passed, is
     held; one whose app calls no AI tool has nothing more to run here."""
     from harness import environment_check
+    if owner_decided_release(state, review):
+        return True, []     # owner 2026-12-14: his release decision is final; no setup check or real run holds that version
     record = (state.get("environment_checks") or {}).get(task) or {}
     needs = record.get("needs")
     if not needs:
@@ -16351,6 +16421,9 @@ def request_review(root: Path, agent_id: str, ledger: str, summary: str, phase: 
     """
     if phase not in {"chunk", "subtask_acceptance", "final_acceptance"}:
         raise ValueError("phase must be chunk, subtask_acceptance, or final_acceptance")
+    stands = owner_release_stands(_read_state(root), agent_id)
+    if stands:
+        raise ValueError(stands)
     test_scope = (test_scope or "full").strip().lower()
     if test_scope not in TEST_SCOPES or phase == "final_acceptance":
         test_scope = "full"         # the wider scope is always safe; a final review always runs everything

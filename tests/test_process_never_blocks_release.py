@@ -348,6 +348,18 @@ class SetupCheckRaceV0291(BoardCase):
             release = environment_check.request(state, TASK, "release", board.now(), commit=self.reviewed)
             release.update(status=release_status)
 
+    def nmhp_counted_it_passed(self) -> None:
+        """The pass is NMHP's own rule, not the owner's decision: the release setup check still decides (2026-12-14)."""
+        with board.locked_state(self.root) as state:
+            state["owner_review_waivers"][TASK]["kind"] = board.CANCELLED_REVIEW_PASS_KIND
+
+    def test_the_owners_own_release_decision_is_not_held_by_a_failed_setup_check(self):
+        self.final_review(waived=True)                # he closed the findings himself: owner 2026-12-14, that decision is final
+        self.builders()
+        self.ai_task("failed")
+        with mock.patch.object(board, "request_release_environment_checks"):
+            self.assertEqual(self.coordinate_all_true()["status"], "prepared")
+
     def coordinate_all_true(self) -> dict:
         outcomes = self.coordinate(_checks(PRODUCT_SETS["legacy"]))
         return next(outcome for outcome in outcomes if outcome["task"] == TASK)
@@ -356,6 +368,7 @@ class SetupCheckRaceV0291(BoardCase):
         self.final_review(waived=True)
         self.builders()
         self.ai_task("checking")
+        self.nmhp_counted_it_passed()
         with mock.patch.object(board, "request_release_environment_checks"):
             outcome = self.coordinate_all_true()
         self.assertEqual(outcome["status"], "waiting_for_setup_check")
@@ -367,6 +380,7 @@ class SetupCheckRaceV0291(BoardCase):
         self.final_review(waived=True)
         self.builders()
         self.ai_task("failed")
+        self.nmhp_counted_it_passed()
         with mock.patch.object(board, "request_release_environment_checks"):
             self.assertEqual(self.coordinate_all_true()["status"], "waiting_for_setup_check")
         self.assertNotIn(TASK, self.state().get("control_plane_holds") or {})

@@ -197,6 +197,32 @@ process.stdout.write(JSON.stringify(points));
         self.assertEqual(points[1]["current"], {
             "label": "Delivery testing", "completed": 2, "total": 3,
         })
+        # owner 2026-12-14: the five steps are named in the panel, each marked done, now or to come
+        self.assertEqual([step["state"] for step in points[2]["overall"]["steps"]], ["done", "done", "now", "todo", "todo"])
+        self.assertEqual([step["label"] for step in points[2]["overall"]["steps"]], [
+            "Your requirements, confirmed", "The builder's own tests", "The independent final review",
+            "The version prepared for you to try", "Your acceptance"])
+        self.assertEqual([step["state"] for step in points[5]["overall"]["steps"]], ["done"] * 5)
+
+    def test_a_version_the_owner_released_himself_counts_as_past_the_review_step(self):
+        points = self.run_node(r"""
+const state={requirement_confirmations:{TASK:{text:'confirmed'}},delivery_plans:{TASK:{mode:'atomic',subtasks:{}}},task_briefs:{},agents:{},releases:{},release_decisions:{},
+  qa_requests:{r:{id:'r',task:'TASK',status:'failed',phase:'final_acceptance',delivery_state:'passed',delivery_evidence:'c.json',reviewed_commit:'abc'}},
+  owner_review_waivers:{}};
+const points=[];
+function point(){const facts=taskFacts(state,{},'TASK');points.push(taskProgress(state,'TASK',facts,taskGate(state,'TASK',{},null,facts.reviews,facts.total,facts.done)).overall);}
+point();
+state.owner_review_waivers.TASK={request_id:'r',head_commit:'abc',kind:'closed_findings'};point();
+state.owner_review_waivers.TASK.head_commit='other';point();
+state.owner_review_waivers.TASK={request_id:'r',head_commit:'abc',kind:'cancelled_without_bug'};point();
+state.owner_review_waivers.TASK={request_id:'r',head_commit:'abc',kind:'closed_findings'};
+state.qa_requests.s={id:'s',task:'TASK',status:'passed',phase:'final_acceptance',delivery_state:'passed',delivery_evidence:'c.json',reviewed_commit:'def',cycle:2,requested_at:'2026-12-14T21:00:00Z'};point();
+process.stdout.write(JSON.stringify(points));
+""")
+        self.assertEqual([point["completed"] for point in points], [2, 3, 2, 2, 3])
+        self.assertEqual(points[4]["steps"][2]["label"], "The independent final review")    # a later review the Reviewer passed
+        self.assertEqual(points[1]["steps"][2], {"label": "Your own release of this version, in place of a passed review", "state": "done"})
+        self.assertEqual(points[0]["steps"][2], {"label": "The independent final review", "state": "now"})
 
     def test_cto_status_projects_every_live_task_and_the_actual_repair_reason(self):
         state = {
