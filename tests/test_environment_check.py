@@ -322,6 +322,87 @@ class ReviewAndReleaseGates(Case):
         self.assertIn("environment_ready", board.BROKER_RELEASE_REQUIRED_CHECKS)
         self.assertNotIn("environment_ready", board.PROCESS_RELEASE_CHECKS)
 
+    def failed_final_review(self) -> dict:
+        commit = _git(self.workspace, "rev-parse", "HEAD")
+        review = {"id": "final-1", "task": TASK, "phase": "final_acceptance", "status": "failed", "cycle": 1,
+                  "requested_at": board.now(), "completed_at": board.now(), "reviewed_commit": commit, "developer_id": DEV, "claimed_by": "qa-1",
+                  "subtask": "", "chunk": "final", "lifecycle": "", "route_state": "", "review_wait_started_at": ""}
+        with board.locked_state(self.root) as state:
+            state.setdefault("qa_requests", {})["final-1"] = review
+        return review
+
+    def owner_releases(self, review: dict, kind: str = "closed_findings") -> None:
+        with board.locked_state(self.root) as state:
+            state.setdefault("owner_review_waivers", {})[TASK] = {
+                "task": TASK, "request_id": review["id"], "head_commit": review["reviewed_commit"], "kind": kind,
+                "closed_findings": ["B1"], "left_open": [], "words": "", "at": board.now()}
+
+    def test_the_owners_release_decision_is_not_held_by_a_leftover_edit_or_a_failing_real_run(self):
+        # owner 2026-12-14: he closed the only finding; one edited file the builder left behind then held his release and
+        # started two more reviews. His decision is final: the edit is set aside (kept) and no setup check holds the version.
+        board.set_needs(self.root, DEV, self.needs())
+        self.assertEqual(self.run_stage("contract")["status"], "passed")
+        review = self.failed_final_review()
+        committed = (self.workspace / "realcheck.py").read_text()
+        (self.workspace / "realcheck.py").write_text(committed + "# the builder's investigation\n")
+        self.claude_signed_out()                                   # the app's real run would fail on this version
+        self.assertFalse(board.owner_decided_release(self.state(), review))
+        self.owner_releases(review)
+        self.assertIn(TASK, dict(board.unreleased_final_passes(self.state())))
+        board.request_release_environment_checks(self.root)
+        self.assertEqual(board.environment_release_status(self.state(), TASK, review), (True, []))
+        self.assertEqual(environment_check.run_of(self.state(), TASK, "release"), {})      # no release check was asked for
+        self.assertEqual((self.workspace / "realcheck.py").read_text(), committed)
+        self.assertEqual(_git(self.workspace, "status", "--porcelain", "--untracked-files=no"), "")
+        self.assertIn("edits left after the owner released", _git(self.workspace, "stash", "list"))
+        self.assertIn("the builder's investigation", _git(self.workspace, "stash", "show", "-p"))   # kept, never deleted
+        events = [e for e in self.state()["events"] if e.get("kind") == "leftover_edits_set_aside"]
+        self.assertEqual([e["files"] for e in events], [["realcheck.py"]])
+        board.request_release_environment_checks(self.root)        # a clean folder: nothing more is set aside or said
+        self.assertEqual(len([e for e in self.state()["events"] if e.get("kind") == "leftover_edits_set_aside"]), 1)
+
+    def test_no_new_review_is_taken_on_a_version_the_owner_released_until_he_gives_a_new_direction(self):
+        board.set_needs(self.root, DEV, self.needs())
+        review = self.failed_final_review()
+        self.assertEqual(board.owner_release_stands(self.state(), DEV), "")
+        self.owner_releases(review)
+        for phase in ("chunk", "final_acceptance"):
+            with self.assertRaisesRegex(ValueError, "that decision is final: no new review is taken"):
+                board.request_review(self.root, DEV, "- S-001: a test", "repaired again", phase=phase)
+        self.assertEqual([r for r in self.state()["qa_requests"]], ["final-1"])
+        with board.locked_state(self.root) as state:              # the release of that version is prepared: still his decision (Codex R1-1)
+            state.setdefault("releases", {})[TASK] = {"head_commit": review["reviewed_commit"], "status": "VISUAL_TEST_REQUIRED", "cto_id": "cto-1", "recorded_at": board.now()}
+        self.assertNotIn(TASK, dict(board.unreleased_final_passes(self.state())))
+        with self.assertRaisesRegex(ValueError, "that decision is final: no new review is taken"):
+            board.request_review(self.root, DEV, "- S-001: a test", "repaired again", phase="final_acceptance")
+        with board.locked_state(self.root) as state:              # he answered on the release (Not accepted): the repair is reviewed
+            state.setdefault("release_decisions", {})[TASK] = {"decision": "rejected", "recorded_at": board.now()}
+        self.assertEqual(board.owner_release_stands(self.state(), DEV), "")
+        with board.locked_state(self.root) as state:
+            del state["release_decisions"][TASK]
+        self.assertNotEqual(board.owner_release_stands(self.state(), DEV), "")
+        with board.locked_state(self.root) as state:              # a board from before this rule: a later final review already exists
+            state["qa_requests"]["final-2"] = dict(review, id="final-2", cycle=2, status="passed", reviewed_commit="f" * 40)
+        self.assertEqual(board.owner_release_stands(self.state(), DEV), "")
+        with board.locked_state(self.root) as state:
+            board._event(state, "owner_direction_received", state["agents"][DEV], {"task": TASK, "message": "owner direction", "owner_direction": "Change the report title."})
+        self.assertEqual(board.owner_release_stands(self.state(), DEV), "")       # he asked for more work: reviews are taken again
+
+    def test_only_the_owners_own_decision_on_this_exact_version_skips_the_release_check(self):
+        board.set_needs(self.root, DEV, self.needs())
+        self.assertEqual(self.run_stage("contract")["status"], "passed")
+        review = self.failed_final_review()
+        self.owner_releases(review, kind=board.CANCELLED_REVIEW_PASS_KIND)      # NMHP's own rule, not his decision
+        self.assertFalse(board.owner_decided_release(self.state(), review))
+        self.owner_releases(review)
+        self.commit_app('print("the builder moved on")\n')          # the folder is on a newer version: nothing there is touched
+        (self.workspace / "realcheck.py").write_text("unsaved\n")
+        board.request_release_environment_checks(self.root)
+        self.assertEqual((self.workspace / "realcheck.py").read_text(), "unsaved\n")
+        self.assertEqual(_git(self.workspace, "stash", "list"), "")
+        moved = dict(review, reviewed_commit=_git(self.workspace, "rev-parse", "HEAD"))
+        self.assertFalse(board.owner_decided_release(self.state(), moved))       # his decision never travels to another version
+
     def test_a_task_with_no_ai_tools_has_nothing_to_run_at_release(self):
         board.set_needs(self.root, DEV, self.needs(ai_tools=[], real_run=""))
         self.assertEqual(self.run_stage("contract")["status"], "passed")
