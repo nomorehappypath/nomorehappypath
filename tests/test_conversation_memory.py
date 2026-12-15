@@ -58,7 +58,8 @@ def run_runner(root: Path, session: dict, environment: dict) -> subprocess.Compl
         auth_args = ["--claude-auth-bootstrap", claude_auth._handoff(root, session["id"], "test-setup-token")]
     return subprocess.run(
         ["bash", str(RUNNER), "--root", str(root), "--session-id", session["id"], "--kind", session["kind"], *auth_args],
-        env=environment, capture_output=True, text=True, timeout=20,
+        # 60 s: the launcher took over 20 s while the whole suite loaded the Mac (v0.34.10 release run); this only stops a hang
+        env=environment, capture_output=True, text=True, timeout=60,
     )
 
 
