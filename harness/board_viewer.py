@@ -210,6 +210,7 @@ PAGE = r"""<!doctype html>
 <section class="panel mc-advanced-intro" style="margin-top:18px"><h2>Advanced</h2><p>Everything for running the agents by hand: start and stop them, give direction, see every terminal and the review queue, and where this project’s AI access lives. Nothing here is needed for a normal task.</p></section>
 <section class="panel launch"><div><h2>Start visible work</h2><p>Open a role now. Give Delivery direction through its safe composer; its Product Manager designs the objective and plan. The Delivery button first asks what kind of work this is (Write code, Analyze code or Write specs), then lets you pick the provider, model and effort for this launch only (pre-filled from Settings); each agent's window opens in its colour from Settings so you can tell them apart, or pick another for this start; Cancel uses Settings' values and colour.</p></div><div class="actions"><button id="codex">CODEX CLI · Delivery Agent</button><button class="secondary" id="claude">CLAUDE CLI · Reviewer</button><button class="secondary" id="cto">CTO (CLAUDE)</button><button class="stop" id="stop-all" disabled>Stop all agents</button><button class="secondary" id="relaunch-preserved" hidden>Relaunch preserved agents</button></div><div class="direction-start" id="direction-start"><button type="button" class="secondary" id="give-direction" title="Write what you want built. Delivery, the Independent Reviewer and the CTO start by themselves and Delivery receives it.">Give direction (starts the agents)</button><p class="launch-choice-note" id="direction-start-note" role="status" aria-live="polite" hidden></p><button type="button" class="secondary" id="direction-discard" hidden disabled title="Nothing is saved to discard. When you save a direction (also while the project is paused) this forgets it; nothing has been sent.">Discard the saved direction</button></div></section>
 <section class="panel settings-panel"><details class="settings-details" id="access-details"><summary><span><strong>AI access for this project</strong></span><span class="summary-end"><span class="history-count">Where this project’s provider permissions live</span><i class="summary-caret" aria-hidden="true"></i></span></summary><div id="access-notice" class="notice" role="status" aria-live="polite"></div><div class="settings-provider"><strong>Claude — project permissions file</strong><code id="access-claude-path">Loading…</code><div>Applies only to this project folder. Bypass mode retains the deny guardrails for destructive commands and force-pushes.</div></div><div class="settings-provider"><strong>Codex — project trust entry</strong><code id="access-codex-path">Loading…</code><div>The global file carries one trust entry per project — this project’s is shown. Approval and sandbox access are passed per launch to this project’s agents and are never written globally, so they cannot leak into other projects or your own codex sessions.</div></div><div class="settings-provider"><strong>Gemini — operating-system write limits</strong><code>No project file</code><div>Gemini’s agents run inside the same operating-system write limit as the others: they can write this project’s folders and Gemini’s own sign-in folder, nothing else. Your own Gemini settings and controls (~/.gemini/config and settings.json) cannot be changed by an agent. Gemini uses your Google subscription sign-in; nothing is written for it when a project opens.</div></div><p class="history-intro">Access is configured automatically every time this project opens — nothing to click. This panel only shows where it lives.</p></details></section>
+<section class="panel settings-panel"><details class="settings-details" id="helper-agents-details"><summary><span><strong>Helper agents</strong></span><span class="summary-end"><span class="history-count">Your builder and reviewer may split work among helpers</span><i class="summary-caret" aria-hidden="true"></i></span></summary><div id="helper-agents-notice" class="notice" role="status" aria-live="polite"></div><label><input type="checkbox" id="helper-agents-switch" checked> Let the agents use helper agents</label><p class="history-intro">When this is on, your builder sends helpers to read and search the project and to run separate groups of tests at the same time, and sends one helper to try to break its work before it hands in. Your reviewer may split its reading among helpers and says in its verdict which part each one covered. Helpers only read and test; all writing stays with the one builder, and the builder and the reviewer stay answerable for everything a helper reports. Helpers can make the work faster and catch more mistakes, but they use several times more of your Claude or Codex usage limit while they run. Turn this off when you are close to your limit: the agents are told at their next look at the board and then work alone. The CTO never uses helpers.</p></details></section>
 <section class="panel settings-panel"><details class="settings-details" id="skill-library-details"><summary><span><strong>Skill library</strong></span><span class="summary-end"><span class="history-count">Shared written guides your builder and reviewer can use</span><i class="summary-caret" aria-hidden="true"></i></span></summary><div id="skill-library-notice" class="notice" role="status" aria-live="polite"></div><label><input type="checkbox" id="skill-library-switch" checked> Use the skill library</label><p class="history-intro">Twelve written guides (screens, server code, data, security, payments, testing, deployment and more) live inside NMHP itself. For each task your builder proposes which ones it needs, with a reason; you tick the ones you agree with on that task's Go ahead card, and only those are given to the agents, by Claude or Codex, for that whole task. A guide steers the work; it does not guarantee the result. Task details show, per agent, what was really opened: a guide it read in full, one it opened without agreeing to first (opened, not agreed), one whose file could not be read, or one the record simply does not know about (not known). A builder on Gemini gets no block at all for that task (Skills: not available, the builder runs on Gemini); a Claude or Codex builder with a Gemini reviewer still gets its list, and Skills used says "Reviewer: not available for Gemini." The CTO is never given a guide. Turning this off removes the block from the next task you propose; a task you already agreed to keeps its list to the end.</p></details></section>
 <section id="attention" class="panel section" aria-live="polite"></section>
 <section class="stats"><div class="panel stat"><strong id="active">0</strong><span>active board agents</span></div><div class="panel stat"><strong id="open">0</strong><span>reviews waiting</span></div><div class="panel stat"><strong id="claimed">0</strong><span>reviews in QA</span></div><div class="panel stat"><strong id="passed">0</strong><span>review passes</span></div></section>
@@ -2346,6 +2347,31 @@ async function recoverAgent(agentId,task){
   }catch(error){el('#notice').textContent='Could not recover agent: '+error.message;}
 }
 
+let helperAgentsSwitchSaving=false;
+function renderHelperAgentsSwitch(state){
+  const box=el('#helper-agents-switch');
+  if(!box||helperAgentsSwitchSaving)return;
+  box.checked=(state.project_helper_agents||{}).on!==false;
+}
+(function initHelperAgentsSwitch(){
+  if(typeof document==='undefined')return;   // the page-script tests run these declarations under node without a page
+  const box=el('#helper-agents-switch');
+  if(!box)return;
+  box.addEventListener('change',async()=>{
+    const notice=el('#helper-agents-notice'),on=box.checked;
+    helperAgentsSwitchSaving=true;
+    try{
+      const reply=await fetch(apiPath('/api/helper-agents-switch'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})});
+      if(!reply.ok)throw new Error('not saved');
+      if(notice)notice.textContent=on?'Helper agents are on. The agents are told at their next look at the board.':'Helper agents are off. The agents are told at their next look at the board and then work alone.';
+    }catch(error){
+      box.checked=!on;
+      if(notice)notice.textContent='Could not save that change; try again.';
+    }finally{
+      helperAgentsSwitchSaving=false;
+    }
+  });
+})();
 let skillLibrarySwitchSaving=false;
 function renderSkillLibrarySwitch(state){
   const box=el('#skill-library-switch');
@@ -2391,6 +2417,7 @@ function render(data,managed){
   writeText(el('#passed'),reviews.filter(review=>review.status==='passed'&&liveTasks.has(review.task)).length);
   renderOwnerActions(state);
   renderSkillLibrarySwitch(state);
+  renderHelperAgentsSwitch(state);
   maybeOpenSpecQuestions(state);
   renderStory(data.story);
   renderStrip(data.story);
@@ -5946,6 +5973,16 @@ def make_handler(root: Path, project_name: str = "", project_description: str = 
                     if not isinstance(data, dict):
                         raise ValueError('send a JSON object with "on": true or false')
                     result = board.set_project_support_plan(root, data.get("on"))
+                    self.send_json(201, result); return
+                if path == "/api/helper-agents-switch":
+                    # Owner 2026-12-21: the project-level "Let the agents use helper agents" switch; read live by the agents.
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 0 or length > 64 * 1024:
+                        raise ValueError("the payload is too large")
+                    data = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(data, dict):
+                        raise ValueError('send a JSON object with "on": true or false')
+                    result = board.set_project_helper_agents(root, data.get("on"))
                     self.send_json(201, result); return
                 if path == "/api/skill-library-switch":
                     # The project-level "Use the skill library" switch (SKILL_LIBRARY_SPEC.md

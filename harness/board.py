@@ -3754,6 +3754,7 @@ def _task_context_bundle(state: dict[str, Any], task: str) -> dict[str, Any]:
         "enhanced_security": {**task_security_state(state, task), "rule": TASK_SECURITY_RULE,
                               **({"open_reference": reference_chapters.reference_hint("enhanced-security")} if task_security_state(state, task)["on"] else {})},
         "support_plan": task_support_plan_state(state, task),
+        "helper_agents": project_helper_agents_state(state),
         "mobile": task_mobile_state(state, task),
         "spec_questions": spec_questions_state(state, task),
         "spec_answers": spec_answers_state(state, task),
@@ -3769,7 +3770,9 @@ def _agent_context_bundle(state: dict[str, Any], agent: dict[str, Any]) -> dict[
         "scope": "global" if agent.get("role") == "cto" else "task",
         "authority": "board",
         "generated_at": now(),
-        "tasks": [_task_context_bundle(state, task) for task in tasks],
+        # the CTO builds and reviews nothing, so it is never handed the helper-agents rule (review 2026-12-21 note)
+        "tasks": [{key: value for key, value in _task_context_bundle(state, task).items() if key != "helper_agents" or agent.get("role") != "cto"}
+                  for task in tasks],
         "untriaged_findings": [
             {
                 key: finding.get(key)
@@ -6023,6 +6026,33 @@ def project_skill_library_enabled(state: dict[str, Any]) -> bool:
     """The project-level "Use the skill library" switch (default on)."""
     entry = state.get("project_skill_library")
     return bool(entry.get("on", True)) if isinstance(entry, dict) else True
+
+
+HELPER_AGENTS_ON_RULE = ("Helper agents are ON for this project: use read-only helpers for exploring, searching and separate test "
+                         "groups, keep all writing in your own session, and name what each helper covered.")
+HELPER_AGENTS_OFF_RULE = "Helper agents are OFF for this project (the owner's choice): do all the work in your own session and start no helper agent."
+
+
+def project_helper_agents_state(state: dict[str, Any]) -> dict[str, Any]:
+    """What an agent is told about helper agents (owner 2026-12-21): takes the board state, returns
+    {"on", "rule"} plus "open_reference" when on. On unless the owner turned the project's switch off.
+
+    Why read live and never snapshotted per task: helpers multiply token use, so turning the switch
+    off must reach a running agent at its next board read."""
+    entry = state.get("project_helper_agents")
+    on = bool(entry.get("on", True)) if isinstance(entry, dict) else True
+    return {"on": on, "rule": HELPER_AGENTS_ON_RULE if on else HELPER_AGENTS_OFF_RULE,
+            **({"open_reference": reference_chapters.reference_hint("helper-agents")} if on else {})}
+
+
+def set_project_helper_agents(root: Path, on: Any) -> dict[str, Any]:
+    """Record the owner's project-level "Let the agents use helper agents" choice: takes the project
+    root and true or false, returns the stored record. Anything but true or false is refused."""
+    if not isinstance(on, bool):
+        raise ValueError("on must be true or false")
+    with locked_state(root) as state:
+        state["project_helper_agents"] = {"on": on, "updated_at": now()}
+        return dict(state["project_helper_agents"])
 
 
 def set_project_skill_library(root: Path, on: Any) -> dict[str, Any]:
@@ -11596,6 +11626,7 @@ def route_open_reviews(root: Path, retry_seconds: int = REVIEW_ROUTE_RETRY_SECON
                 "delivery_state": request.get("delivery_state", "passed"),
                 "route_attempt": request["route_attempts"],
                 "open_reference": reference_chapters.reference_hint(*_review_chapters(request)),
+                "helper_agents": project_helper_agents_state(state),
             })
 
     for superseded in superseded_routes:
