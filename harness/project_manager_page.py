@@ -706,6 +706,22 @@ PAGE = r'''<!doctype html>
             <p class="help-callout">In practice: <strong>the sandbox does not protect your files.</strong> It protects NoMoreHappyPath&rsquo;s own records, so that agents cannot pass their own work. Treat every agent as able to read, change and delete what you can in your home folder; only the items named above are held back. Keep backups. If there are files you cannot afford to lose, or would not hand to OpenAI, Anthropic or Google, keep them off this machine, put them under an account these agents do not run as, or run NoMoreHappyPath inside a virtual machine that only has the code you are willing to share. Judge the app on what it does now, not on what may come.</p>
           </section>
 
+          <section class="help-section" data-help-item aria-labelledby="help-helper-agents-title">
+            <h2 id="help-helper-agents-title">Helper Agents: Small Side Jobs For The Builder And The Reviewer</h2>
+            <p>Your builder and your reviewer may hand small side jobs to <strong>helper agents</strong>: short-lived extra agents that Claude or Codex starts by itself, does one job with, and closes. You decide for each project whether they may.</p>
+            <ul class="help-list">
+              <li><strong>The builder</strong> may use helpers to explore the code, to search, and to run separate groups of tests. Before it asks for review it sends one helper to try to break its work. All writing stays with the builder itself. Its review summary carries a line starting <strong>Helper check:</strong> that says what the helper covered.</li>
+              <li><strong>The reviewer</strong> may split its reading among helpers and says so in a line starting <strong>Helpers:</strong>. The verdict stays the reviewer&rsquo;s own.</li>
+              <li><strong>The CTO</strong> is never given helpers.</li>
+              <li><strong>Small changes need no helper.</strong> A line that says none was used on a small task is normal, and a missing line is never a reason to refuse work.</li>
+            </ul>
+            <ol class="help-steps">
+              <li>Open the project and choose the <strong>Advanced</strong> tab.</li>
+              <li>Open the <strong>Helper agents</strong> panel. The box <strong>Let the agents use helper agents</strong> is ticked for every project unless you untick it.</li>
+              <li>Untick it to have the agents do all the work themselves and start no helper. The choice is saved with the project, and each agent is told the next time it looks at the board.</li>
+            </ol>
+            <p class="help-callout">Helpers use more of your Claude or Codex usage limit: in one trial the same question used about three times as much with helpers on. Untick the box if you are close to your limit.</p>
+          </section>
         </div>
 
         <div class="help-group" id="help-group-talking-to-agents" data-help-group>
