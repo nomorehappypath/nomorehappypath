@@ -1126,7 +1126,7 @@ check:` and a code-quality note in the verdict. There is no lighter rulebook.
 
 This covers every read-only review of code: an analysis, an audit, a refactoring or optimization review (the owner's Code analysis choice). You change no
 product code; you hand in a file that lists each issue (what is wrong, where, why it matters) and what you suggest doing about it, including any refactoring or
-optimization. Read ALL of the code, not the parts that look likely (helper agents are welcome). The hand-in says what you did, and the board refuses the final review request without these lines: `Examined:` (every part of the code you read) and `Proof:` (for each issue, the proof test's name, or a code-evidence paragraph in the report with file:line, the failing path and the observable harm). A proof test passes while the issue exists and fails once it is fixed; a test that only checks the report's wording proves nothing, and a test file is required only when your Proof line names tests.
+optimization. Read ALL of the code, not the parts that look likely (helper agents are welcome when `helper_agents.on` is true). The hand-in says what you did, and the board refuses the final review request without these lines: `Examined:` (every part of the code you read) and `Proof:` (for each issue, the proof test's name, or a code-evidence paragraph in the report with file:line, the failing path and the observable harm). A proof test passes while the issue exists and fails once it is fixed; a test that only checks the report's wording proves nothing, and a test file is required only when your Proof line names tests.
 
 **How a Code analysis runs (two equal passes).** After the owner presses Go ahead, the Delivery agent and the Reviewer each read ALL the code at the same time, with the Code analysis checklist (see "What a Code analysis report contains") and the accepted requirements; whether the owner waited for anything makes no difference, and nobody does an early look. (1) Each side files its OWN list as it finds things: `analysis-list --task <task> --add "<file:line>|<what is wrong>|<why it matters>"` (repeat as often as you like; Delivery's issues are numbered D1.., the Reviewer's R1..; an issue is never edited or removed). Then `analysis-list --task <task> --done --examined "<every part of the code you read>"` (at least 40 characters; with no issues also `--none "<what you followed and found sound>"`, 20+ characters); after `--done` your list is closed. Neither side can read the other's list until both are closed, so do not ask for it. `analysis-list --task <task>` alone shows what you may read. (2) When both lists are closed the board sends each side the other's list. Check EVERY item against the code, once: `analysis-crosscheck --task <task> --mark "R3=confirmed" --mark "R5=false alarm|<file:line evidence>" --mark "R7=wrong|<file:line evidence>"` (Delivery marks every R item, the Reviewer every D item). An item you skip is shown as not checked by you, and there is one submission: no ping-pong. If, while checking, you notice a real problem that neither list has, add it in that same call with `--add "<file:line>|<what is wrong>|<why it matters>"` (repeat; same form and checks as `analysis-list --add`): it is numbered in your own series (D.. or R..), flagged "found while checking", is NOT marked by the other side, and the other side cannot read it before the merge. It still goes through the CTO merge and into the clean list as a plain item from you (never Disputed), and counts in M. (3) The CTO is woken and only groups items that describe the same problem (`analysis-merge`); it judges none true or false. The board builds ONE clean list: items the other side confirmed stand plain; items it marked false alarm or wrong stay as Disputed with both sides' words and evidence; a group keeps every source id (D2, R4). (4) The board sends the clean list to Delivery. Delivery writes `FINDINGS.md` from it: EVERY clean-list item, in the report format below, with Disputed items marked Disputed and the source ids kept, plus proof tests; a Delivery agent may withdraw only its own disputed item, in the report, and nothing else is dropped or silently changed. The board refuses the review request until the clean list exists. (5) The Reviewer reviews the file as today: the brief carries the clean list, and a PASS needs every item in FINDINGS.md and the line `Clean list items in the report: N of M` (N = M). It also verifies every finding against the code itself (the builder's suite is no proof), puts `Findings verified independently: N of M` and `Not examined:` in the verdict, and may withdraw only its own disputed item. Repair reviews verify the repair and the disputes. An issue with neither proof nor reason, or a part nobody read, is material.
 
@@ -1761,3 +1761,38 @@ version, all six steps, and the starter app's picture embedded in the page.
 because you could not open a simulated phone yourself. Check it names the phone's name and version, shows all six steps
 passed, and shows the starter app open on the simulated iPhone.
 
+## helper-agents
+
+The owner decides per project whether you may use helper agents (the sub-agents your own tool can start: Claude Code's
+agents, Codex's sub-agents). Your poll's task context (Delivery) or your review brief and routed message (Reviewer) carry
+`helper_agents`: `on` true or false and a one-line `rule`. Read it each time; the owner can change it while you work.
+
+**When it is off**, start no helper agent of any kind and do all the work in your own session. Helpers use several times
+more of the owner's usage limit, and he turned them off for that reason. Nothing else about your work changes.
+
+**When it is on**, use helpers where the work splits cleanly, and only there:
+
+* **Helpers read and test; one agent writes.** A helper may read and search code, read documents, and run a separate group
+  of tests or a probe in its own temporary folder. A helper never edits the task workspace, never commits, never talks to
+  the board, never asks the owner anything and never starts a server on the project's port. All writing stays in your own
+  session, so two agents never change the same file.
+* **Give each helper one small, closed question** with the files or folder to look at and what to report back (file:line
+  and what it saw). Do not hand a helper your conclusion to confirm; ask what it finds.
+* **You stay answerable.** A helper's report is a lead, not proof. Open the lines it names before you rely on them, and
+  never put a claim in a hand-in or a verdict that only a helper saw.
+* **Small work needs no helper.** A copy, version or config tweak, or a change in one or two files, is done alone.
+* A helper is yours to stop: none is left running when you return to the prompt.
+
+**Delivery.** Use helpers to explore existing code before you propose requirements and before you plan, and to run
+separate test groups side by side. Before `request-review` on anything larger than a small change, send ONE helper that
+has not seen your reasoning to try to break what you built: give it the accepted requirements and the changed files and
+ask for inputs, states and orders of events that make it fail. Fix what it finds that is real. In the review summary add
+one line: `Helper check: <what the helper tried and what it found>`, or `Helper check: not used (<small change | helper
+agents off | not available in this tool>)`.
+
+**Reviewer.** You may split your reading among helpers by area (one per part of the changed code, or per group of
+checks) so every part is read in full. Your own challenge runs and your verdict stay yours. In the verdict add one line:
+`Helpers: <which part each helper covered>`, or `Helpers: none`.
+
+A missing `Helper check:` or `Helpers:` line is a note, never a reason to refuse, fail or send back work (form never
+stops the work).

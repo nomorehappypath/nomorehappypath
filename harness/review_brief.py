@@ -65,6 +65,13 @@ def _bounded(values: list[Any]) -> list[Any]:
     return values[-MAX_ITEMS:]
 
 
+def _helper_agents(state: dict[str, Any]) -> dict[str, Any]:
+    """The project's helper-agents answer for the brief: takes the board state, returns {"on", "rule"[, "open_reference"]}.
+    Imported here, not at the top, because board.py imports this module."""
+    from harness import board
+    return board.project_helper_agents_state(state)
+
+
 def build(
     root: ProjectRoot, state: dict[str, Any], request: dict[str, Any],
     *, delivery_scenarios: list[dict[str, Any]] | None = None,
@@ -263,6 +270,8 @@ def build(
         },
         # Directive diet: when Enhanced security is on for this review, the brief says which chapter holds what to check.
         **({"open_reference": reference_chapters.reference_hint("enhanced-security")} if (request.get("enhanced_security") or {}).get("on") else {}),
+        # Owner 2026-12-21: whether this project's agents may use helper agents, read live so his Off reaches a running review.
+        "helper_agents": _helper_agents(state),
         "owner_clarifications": _bounded([{
             "text": _text(value.get("text")), "at": _text(value.get("created_at")),
         } for value in (state.get("owner_clarifications") or {}).get(task, [])]),
