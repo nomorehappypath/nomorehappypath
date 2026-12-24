@@ -104,7 +104,7 @@ class EffectiveConfigurationTests(unittest.TestCase):
         self.assertIn("Reviewer", text)
         self.assertIn("Delivery Agent: Claude sonnet (medium)", text)
         self.assertIn("CTO: Claude sonnet (low)", text)
-        self.assertIn("Independent Reviewer: Codex gpt-6-sol (high)", text)
+        self.assertIn("Independent Reviewer: Codex gpt-6.2-sol (high)", text)
 
 
 class BrowserTests(unittest.TestCase):

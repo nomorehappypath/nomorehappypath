@@ -122,7 +122,7 @@ class LaunchChoiceDialogRenderedTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         global_settings.update_agent_settings(self.home, {
-            "delivery": {"provider": "codex", "model": "gpt-6-sol", "effort": "high"},
+            "delivery": {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
             "cto": {"provider": "claude", "model": "opus", "effort": "high"},
             "reviewer": {"provider": "claude", "model": "opus", "effort": "max"},
         })
@@ -171,7 +171,7 @@ class LaunchChoiceDialogRenderedTests(unittest.TestCase):
         pre = reading["prefilled"]
         self.assertEqual(pre["title"], "Start a Delivery Agent", dump)
         self.assertIn("Pre-filled from Settings. Your choice here is for this launch only; Settings is not changed.", pre["origin"], dump)
-        self.assertEqual((pre["provider"], pre["model"], pre["effort"]), ("codex", "gpt-6-sol", "high"), dump)
+        self.assertEqual((pre["provider"], pre["model"], pre["effort"]), ("codex", "gpt-6.2-sol", "high"), dump)
         claude = next(option for option in pre["options"] if option["value"] == "claude")
         self.assertTrue(claude["disabled"], dump)
         gemini = next(option for option in pre["options"] if option["value"] == "gemini")
@@ -192,12 +192,12 @@ class LaunchChoiceDialogRenderedTests(unittest.TestCase):
         self.assertIn("GEMINI Delivery Agent launch requested with gemini-3.8-flash-low at low effort", reading["notice"], dump)
         self.assertIn("your low effort selects gemini-3.8-flash-low", reading["notice"], dump)
         self.assertNotIn("press Test connection", reading["notice"], dump)
-        self.assertEqual(reading["reopened"], {"provider": "codex", "model": "gpt-6-sol", "effort": "high"}, "a reopened dialog starts from Settings: " + dump)
-        self.assertEqual(reading["reopenedAfterClose"], {"provider": "codex", "model": "gpt-6-sol", "effort": "high"}, "an edit before Close is gone: " + dump)
-        self.assertIn("CODEX Delivery Agent launch requested with gpt-6-sol at high effort", reading["untouchedLaunchNotice"], dump)
-        self.assertIn("CODEX Delivery Agent launch requested with gpt-6-sol at high effort with Settings colour (Teal) terminal", reading["cancelNotice"], dump)
+        self.assertEqual(reading["reopened"], {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"}, "a reopened dialog starts from Settings: " + dump)
+        self.assertEqual(reading["reopenedAfterClose"], {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"}, "an edit before Close is gone: " + dump)
+        self.assertIn("CODEX Delivery Agent launch requested with gpt-6.2-sol at high effort", reading["untouchedLaunchNotice"], dump)
+        self.assertIn("CODEX Delivery Agent launch requested with gpt-6.2-sol at high effort with Settings colour (Teal) terminal", reading["cancelNotice"], dump)
         self.assertEqual([(s["provider"], s["model"], s["effort"], s["launch_choice"]) for s in reading["launched"]],
-                         [("gemini", "gemini-3.8-flash-low", "low", True), ("codex", "gpt-6-sol", "high", True), ("codex", "gpt-6-sol", "high", False)], dump)
+                         [("gemini", "gemini-3.8-flash-low", "low", True), ("codex", "gpt-6.2-sol", "high", True), ("codex", "gpt-6.2-sol", "high", False)], dump)
         self.assertEqual(global_settings._path(self.home).read_bytes(), self.settings_bytes, "the dialog and two launches wrote nothing to Settings")
 
     def test_desktop_dialog_prefills_refuses_the_reviewers_provider_and_launches_the_choice(self):
@@ -257,7 +257,7 @@ class LaunchChoiceDialogAfterPauseTests(unittest.TestCase):
         project_memory.initialize(self.root, project_name="Pause then close", description="Facts.")
         self.home = Path(self._tmp.name).resolve() / "home"
         global_settings.update_agent_settings(self.home, {
-            "delivery": {"provider": "codex", "model": "gpt-6-sol", "effort": "high"},
+            "delivery": {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
             "cto": {"provider": "claude", "model": "opus", "effort": "high"},
             "reviewer": {"provider": "claude", "model": "opus", "effort": "max"},
         })

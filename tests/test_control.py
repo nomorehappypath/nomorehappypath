@@ -852,7 +852,7 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(control.agent_settings(root), {
                 "delivery": {"provider": "claude", "model": "sonnet", "effort": "medium"},
                 "cto": {"provider": "claude", "model": "sonnet", "effort": "low"},
-                "reviewer": {"provider": "codex", "model": "gpt-6-sol", "effort": "high"},
+                "reviewer": {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
             })
             updated = {
                 "delivery": {"provider": "codex", "model": "gpt-5.6-sol", "effort": "medium"},
@@ -952,7 +952,7 @@ class ControlTests(unittest.TestCase):
                     "reviewer": {"provider": "claude", "effort": "max"},
                 }
             migrated = control.agent_settings(root)
-            self.assertEqual(migrated["delivery"]["model"], "gpt-5.6-sol")
+            self.assertEqual(migrated["delivery"]["model"], "gpt-6.2-sol")
             self.assertEqual(migrated["cto"]["model"], "opus")
             self.assertEqual(migrated["reviewer"]["model"], "opus")
 
@@ -967,21 +967,50 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(list(control.PROVIDER_EFFORTS["claude"]), ["low", "medium", "high", "xhigh", "max"])
         self.assertEqual(list(control.PROVIDER_EFFORTS["codex"]), ["low", "medium", "high", "xhigh", "max", "ultra"])
 
-    def test_model_lists_offer_todays_models_newest_first_and_drop_nothing(self):
+    def test_model_lists_offer_only_the_current_models_newest_first(self):
+        """Owner 2026-12-24: the lists hold the current models; a superseded or refused one moves to the obsolete list with its replacement."""
         codex, claude = control.PROVIDER_MODELS["codex"], control.PROVIDER_MODELS["claude"]
-        # The order Codex's own picker uses (owner's paste, 2026-09-24): Astra
-        # (frontier), Sol (workhorse), Luna (fast and affordable).
-        self.assertEqual(codex[:3], ["gpt-6-astra", "gpt-6-sol", "gpt-6-luna"])
-        for kept in ("gpt-5.6-sol", "gpt-5.6-sol-wm", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4",
-                     "gpt-5.4-mini", "gpt-5.3-codex-spark", "codex-auto-review"):
-            self.assertIn(kept, codex)
-        # Claude Code's picker: Opus 5.5 (default, 1M) first, then Fable 5.1.
-        self.assertEqual(claude[:6], ["claude-opus-5-5[1m]", "claude-opus-5-5", "opus[1m]",
-                                      "claude-fable-5-1[1m]", "claude-fable-5-1", "fable"])
-        for kept in ("claude-fable-5[1m]", "claude-fable-5", "claude-opus-5", "claude-sonnet-5", "opus", "sonnet",
-                     "haiku", "claude-haiku-4-5-20251001"):
-            self.assertIn(kept, claude)
-        self.assertEqual(len(codex), len(set(codex))); self.assertEqual(len(claude), len(set(claude)))
+        self.assertEqual(codex, ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "codex-auto-review"])
+        self.assertEqual(claude, ["claude-opus-5-6[1m]", "claude-opus-5-6", "opus[1m]", "claude-fable-5-2[1m]", "claude-fable-5-2", "fable",
+                                  "claude-sonnet-5-6", "claude-haiku-5-5", "opus", "sonnet", "haiku"])
+        for provider, replaced in control.OBSOLETE_MODELS.items():
+            for old, new in replaced.items():
+                self.assertNotIn(old, control.PROVIDER_MODELS[provider], f"{old} is obsolete and still offered")
+                self.assertIn(new, control.PROVIDER_MODELS[provider], f"{old} points at {new}, which is not offered")
+        for gone in ("gpt-6-astra", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.5", "gpt-5.4-mini"):
+            self.assertIn(gone, control.OBSOLETE_MODELS["codex"])
+        for gone in ("claude-opus-5-5[1m]", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5", "claude-haiku-4-5-20251001"):
+            self.assertIn(gone, control.OBSOLETE_MODELS["claude"])
+        for provider in control.PROVIDERS:
+            self.assertIn(control.STRONGEST_MODELS[provider], control.PROVIDER_MODELS[provider])
+            self.assertIn(control.PROVIDER_DEFAULT_MODELS[provider], control.PROVIDER_MODELS[provider])
+        for values in control.ROLE_SETTINGS.values():
+            self.assertIn(values["default_model"], control.PROVIDER_MODELS[values["default_provider"]])
+
+    def test_obsolete_model_uses_names_each_place_and_its_replacement_and_nothing_current(self):
+        current = {"delivery": {"provider": "claude", "model": "claude-opus-5-6[1m]"}, "reviewer": {"provider": "codex", "model": "gpt-6.2-sol"},
+                   "cto": {"provider": "claude", "model": "sonnet"}}
+        self.assertEqual(control.obsolete_model_uses(current, recovery_models={"claude": "fable", "codex": ""},
+                                                     app_test_models={"claude": "haiku", "codex": "gpt-6-luna"}), [])
+        self.assertEqual(control.obsolete_model_uses({**current, "delivery": {"provider": "claude", "model": "my-own-model-id"}}), [],
+                         "a model the app does not know is the owner's own choice, never called obsolete")
+        old = {"delivery": {"provider": "claude", "model": "claude-opus-5-5[1m]"}, "reviewer": {"provider": "codex", "model": "gpt-6-sol"},
+               "cto": {"provider": "claude", "model": "sonnet"}}
+        uses = control.obsolete_model_uses(old, recovery_models={"claude": "claude-fable-5-1[1m]"}, reviewer_retry_models={"codex": "gpt-6-astra"},
+                                           app_test_models={"claude": "claude-haiku-4-5-20251001"},
+                                           sessions=[{"kind": "claude_reviewer", "provider": "codex", "model": "gpt-6-sol"},
+                                                     {"kind": "codex_delivery", "provider": "claude", "model": "claude-opus-5-6"}])
+        self.assertEqual(uses, [
+            {"where": "Builder (Settings)", "model": "claude-opus-5-5[1m]", "replacement": "claude-opus-5-6[1m]"},
+            {"where": "Reviewer (Settings)", "model": "gpt-6-sol", "replacement": "gpt-6.2-sol"},
+            {"where": "Retry model for failed repairs (Settings)", "model": "claude-fable-5-1[1m]", "replacement": "claude-fable-5-2[1m]"},
+            {"where": "Retry model for the reviewer (Settings)", "model": "gpt-6-astra", "replacement": "gpt-6.3-astra"},
+            {"where": "App test model (Settings)", "model": "claude-haiku-4-5-20251001", "replacement": "claude-haiku-5-5"},
+            {"where": "Reviewer agent already started", "model": "gpt-6-sol", "replacement": "gpt-6.2-sol"},
+        ])
+        self.assertEqual(control.obsolete_model_uses(None), [])
+        self.assertEqual(control.obsolete_model_uses("broken", sessions=["broken", {"kind": "nonsense", "provider": "codex", "model": "gpt-5.5"}]),
+                         [{"where": "Agent already started", "model": "gpt-5.5", "replacement": "gpt-6.2-sol"}])
 
     def test_every_suggested_model_has_a_plain_description_of_what_it_is_for(self):
         """Owner 2026-09-24: 'add the description to the models so we remember which one is best for what'."""
@@ -991,10 +1020,10 @@ class ControlTests(unittest.TestCase):
                 self.assertIn(model, descriptions, f"{provider}: {model} has no description")
                 self.assertGreater(len(descriptions[model]), 12, f"{provider}: {model}")
             self.assertEqual(set(descriptions) - set(models), set(), "no description without a model")
-        self.assertIn("Frontier", control.PROVIDER_MODEL_DESCRIPTIONS["codex"]["gpt-6-astra"])
+        self.assertIn("Frontier", control.PROVIDER_MODEL_DESCRIPTIONS["codex"]["gpt-6.3-astra"])
         self.assertIn("Fast and affordable", control.PROVIDER_MODEL_DESCRIPTIONS["codex"]["gpt-6-luna"])
-        self.assertIn("1M context", control.PROVIDER_MODEL_DESCRIPTIONS["claude"]["claude-opus-5-5[1m]"])
-        self.assertIn("hardest", control.PROVIDER_MODEL_DESCRIPTIONS["claude"]["claude-fable-5-1"])
+        self.assertIn("1M context", control.PROVIDER_MODEL_DESCRIPTIONS["claude"]["claude-opus-5-6[1m]"])
+        self.assertIn("hardest", control.PROVIDER_MODEL_DESCRIPTIONS["claude"]["claude-fable-5-2"])
 
     def test_runner_uses_selected_provider_model_and_effort_for_delivery(self):
         with TemporaryDirectory() as tmp:
@@ -1143,7 +1172,7 @@ class ShippedDefaultsTests(unittest.TestCase):
         settings = control.default_agent_settings()
         self.assertEqual(settings["delivery"], {"provider": "claude", "model": "sonnet", "effort": "medium"})
         self.assertEqual(settings["cto"], {"provider": "claude", "model": "sonnet", "effort": "low"})
-        self.assertEqual(settings["reviewer"], {"provider": "codex", "model": "gpt-6-sol", "effort": "high"})
+        self.assertEqual(settings["reviewer"], {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"})
         self.assertNotEqual(settings["delivery"]["provider"], settings["reviewer"]["provider"])
         self.assertEqual(control._validated_agent_settings(settings), settings, "the defaults pass the same checks as saved choices")
 
@@ -1211,7 +1240,7 @@ class RenderedModelDescriptionTests(unittest.TestCase):
         reading = sink.get("value") or {}
         self.assertTrue(reading, "Chrome reported nothing for the Settings page")
         self.assertTrue(reading["visible"], reading)
-        self.assertIn("gpt-6-astra — Frontier intelligence for the most demanding work (Codex default)", reading["options"])
+        self.assertIn("gpt-6.3-astra — Frontier intelligence for the most demanding work (Codex default)", reading["options"])
         self.assertIn("gpt-6-luna — Fast and affordable model for easier tasks", reading["options"])
-        self.assertIn("claude-opus-5-5[1m] — Opus 5.5 with 1M context — best for everyday, complex tasks (Claude default)", reading["claudeOptions"])
+        self.assertIn("claude-opus-5-6[1m] — Opus 5.6 with 1M context — best for everyday, complex tasks (Claude default)", reading["claudeOptions"])
         self.assertIn("Custom model ID…", reading["options"][-1])
