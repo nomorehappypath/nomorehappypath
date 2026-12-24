@@ -471,7 +471,7 @@ class RenderedTests(unittest.TestCase):
         project_memory.initialize(root, project_name="Document only", description="Facts.")
         home = self.base / f"home{kind}"
         global_settings.update_agent_settings(home, {
-            "delivery": {"provider": "codex", "model": "gpt-6-sol", "effort": "high"},
+            "delivery": {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
             "cto": {"provider": "claude", "model": "opus", "effort": "high"},
             "reviewer": {"provider": "claude", "model": "opus", "effort": "max"},
         })
@@ -508,7 +508,7 @@ class RenderedTests(unittest.TestCase):
         project_memory.initialize(root, project_name="Document only", description="Facts.")
         home = self.base / f"homefirst{mode}"
         global_settings.update_agent_settings(home, {
-            "delivery": {"provider": "codex", "model": "gpt-6-sol", "effort": "high"},
+            "delivery": {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
             "cto": {"provider": "claude", "model": "opus", "effort": "high"},
             "reviewer": {"provider": "claude", "model": "opus", "effort": "max"},
         })

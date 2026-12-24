@@ -34,7 +34,7 @@ KINDS = {
 ROLE_SETTINGS = {
     "delivery": {"label": "Delivery Agent", "default_provider": "claude", "default_model": "sonnet", "default_effort": "medium"},
     "cto": {"label": "CTO", "default_provider": "claude", "default_model": "sonnet", "default_effort": "low"},
-    "reviewer": {"label": "Independent Reviewer", "default_provider": "codex", "default_model": "gpt-6-sol", "default_effort": "high"},
+    "reviewer": {"label": "Independent Reviewer", "default_provider": "codex", "default_model": "gpt-6.2-sol", "default_effort": "high"},
 }
 PROVIDERS = {
     "codex": {"label": "Codex", "short": "Codex", "binary_env": "HARNESS_CODEX_BIN", "vendor": "OpenAI"},
@@ -63,34 +63,24 @@ PROVIDER_EFFORTS = {
 # so nobody has to remember which is which.
 PROVIDER_MODEL_DESCRIPTIONS = {
     "codex": {
-        "gpt-6-astra": "Frontier intelligence for the most demanding work (Codex default)",
-        "gpt-6-sol": "Workhorse model for coding and everyday work",
+        "gpt-6.3-astra": "Frontier intelligence for the most demanding work (Codex default)",
+        "gpt-6.2-sol": "Workhorse model for coding and everyday work",
+        "gpt-6.1-terra": "Balanced model for straightforward work",
         "gpt-6-luna": "Fast and affordable model for easier tasks",
-        "gpt-5.6-sol": "Older coding model for complex work",
-        "gpt-5.6-sol-wm": "Older coding model for complex work, working-memory variant",
-        "gpt-5.6-terra": "Older balanced model for straightforward work",
-        "gpt-5.6-luna": "Older fast and efficient model",
-        "gpt-5.5": "Legacy coding model",
-        "gpt-5.4": "Legacy general model, superseded by GPT-5.6",
-        "gpt-5.4-mini": "Legacy small model for quick, simple tasks",
-        "gpt-5.3-codex-spark": "Legacy fast coding model",
         "codex-auto-review": "Codex's own code-review model",
     },
     "claude": {
-        "claude-opus-5-5[1m]": "Opus 5.5 with 1M context — best for everyday, complex tasks (Claude default)",
-        "claude-opus-5-5": "Opus 5.5 — best for everyday, complex tasks",
+        "claude-opus-5-6[1m]": "Opus 5.6 with 1M context — best for everyday, complex tasks (Claude default)",
+        "claude-opus-5-6": "Opus 5.6 — best for everyday, complex tasks",
         "opus[1m]": "Latest Opus with 1M context (alias)",
-        "claude-fable-5-1[1m]": "Fable 5.1 with 1M context — most capable for the hardest, longest-running tasks",
-        "claude-fable-5-1": "Fable 5.1 — most capable for the hardest, longest-running tasks",
+        "claude-fable-5-2[1m]": "Fable 5.2 with 1M context — most capable for the hardest, longest-running tasks",
+        "claude-fable-5-2": "Fable 5.2 — most capable for the hardest, longest-running tasks",
         "fable": "Latest Fable (alias)",
-        "claude-fable-5[1m]": "Fable 5 with 1M context — previous Fable",
-        "claude-fable-5": "Fable 5 — previous Fable",
-        "claude-opus-5": "Opus 5 — previous Opus",
-        "claude-sonnet-5": "Sonnet 5 — efficient for routine tasks",
+        "claude-sonnet-5-6": "Sonnet 5.6 — efficient for routine tasks",
+        "claude-haiku-5-5": "Haiku 5.5 — fastest for quick answers",
         "opus": "Latest Opus (alias)",
         "sonnet": "Latest Sonnet (alias) — efficient for routine tasks",
         "haiku": "Latest Haiku (alias) — fastest for quick answers",
-        "claude-haiku-4-5-20251001": "Haiku 4.5 — fastest for quick answers",
     },
     "gemini": {
         "gemini-3.1-pro-high": "Gemini 3.1 Pro, high thinking — strongest, for complex work (Gemini default)",
@@ -103,22 +93,19 @@ PROVIDER_MODEL_DESCRIPTIONS = {
 PROVIDER_MODELS = {
     # Suggestions only, newest first. The settings UI also accepts a full
     # model ID so the harness does not become stale when a provider releases
-    # another model. Nothing is removed from these lists when new entries
-    # arrive (owner's rule, 2026-09-24); every entry was accepted by the
-    # CLI on the day it was added.
+    # another model. Owner 2026-12-24: the lists hold the CURRENT models only;
+    # a superseded or refused model moves to OBSOLETE_MODELS below (this
+    # replaces the 2026-09-24 rule that nothing is removed). Every entry
+    # answered a real one-word request through the CLI on 2026-12-24
+    # (Claude Code 2.1.356, Codex 0.173.0, ChatGPT sign-in).
     "codex": [
-        "gpt-6-astra", "gpt-6-sol", "gpt-6-luna",
-        "gpt-5.6-sol", "gpt-5.6-sol-wm", "gpt-5.6-terra", "gpt-5.6-luna",
-        "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex-spark",
+        "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
         "codex-auto-review",
     ],
     "claude": [
-        # Claude Code's picker order (owner's paste, 2026-09-24): Opus 5.5
-        # (the default, 1M context), Fable 5.1, Fable 5, Sonnet 5, Haiku 4.5.
-        "claude-opus-5-5[1m]", "claude-opus-5-5", "opus[1m]",
-        "claude-fable-5-1[1m]", "claude-fable-5-1", "fable",
-        "claude-fable-5[1m]", "claude-fable-5", "claude-opus-5",
-        "claude-sonnet-5", "opus", "sonnet", "haiku", "claude-haiku-4-5-20251001",
+        "claude-opus-5-6[1m]", "claude-opus-5-6", "opus[1m]",
+        "claude-fable-5-2[1m]", "claude-fable-5-2", "fable",
+        "claude-sonnet-5-6", "claude-haiku-5-5", "opus", "sonnet", "haiku",
     ],
     # `agy models` on 2026-10-07, filtered to Google's own models (GEMINI_MODEL_PREFIX).
     "gemini": [
@@ -129,10 +116,63 @@ PROVIDER_MODELS = {
 # "If repairs keep failing, retry once with": the default of that Settings field for each vendor is the strongest model of the vendor's own list
 # above (the lists are suggestions, newest first, so this says which one is strongest). Kept next to the catalog so the two are edited together;
 # a test pins every entry to the catalog. Gemini's field exists but is never live-tested.
-STRONGEST_MODELS = {"codex": "gpt-6-astra", "claude": "claude-fable-5-1[1m]", "gemini": "gemini-3.1-pro-high"}
+STRONGEST_MODELS = {"codex": "gpt-6.3-astra", "claude": "claude-fable-5-2[1m]", "gemini": "gemini-3.1-pro-high"}
 RECOVERY_EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max", "ultra")
 RECOVERY_MIN_EFFORT = "high"
-PROVIDER_DEFAULT_MODELS = {"codex": "gpt-5.6-sol", "claude": "opus", "gemini": "gemini-3.1-pro-high"}
+PROVIDER_DEFAULT_MODELS = {"codex": "gpt-6.2-sol", "claude": "opus", "gemini": "gemini-3.1-pro-high"}
+# Models that left the lists above (owner 2026-12-24): superseded by a newer model of the same line, or refused by the CLI on a ChatGPT
+# sign-in. Each names the current model to use instead. A saved setting or a running agent on one of these is never changed by the app:
+# the Projects page turns the project's tile red and says what to change (obsolete_model_uses).
+OBSOLETE_MODELS = {
+    "codex": {
+        "gpt-6.2-astra": "gpt-6.3-astra", "gpt-6-astra": "gpt-6.3-astra",
+        "gpt-6.1-sol": "gpt-6.2-sol", "gpt-6-sol": "gpt-6.2-sol", "gpt-5.6-sol": "gpt-6.2-sol", "gpt-5.6-sol-wm": "gpt-6.2-sol",
+        "gpt-5.5": "gpt-6.2-sol", "gpt-5.4": "gpt-6.2-sol", "gpt-5.3-codex-spark": "gpt-6.2-sol",
+        "gpt-5.6-terra": "gpt-6.1-terra", "gpt-5.6-luna": "gpt-6-luna", "gpt-5.4-mini": "gpt-6-luna",
+    },
+    "claude": {
+        "claude-opus-5-5[1m]": "claude-opus-5-6[1m]", "claude-opus-5-5": "claude-opus-5-6", "claude-opus-5": "claude-opus-5-6",
+        "claude-fable-5-1[1m]": "claude-fable-5-2[1m]", "claude-fable-5-1": "claude-fable-5-2",
+        "claude-fable-5[1m]": "claude-fable-5-2[1m]", "claude-fable-5": "claude-fable-5-2",
+        "claude-sonnet-5-5": "claude-sonnet-5-6", "claude-sonnet-5": "claude-sonnet-5-6",
+        "claude-haiku-4-5-20251001": "claude-haiku-5-5",
+    },
+    "gemini": {},
+}
+OBSOLETE_ROLE_NAMES = {"delivery": "Builder", "reviewer": "Reviewer", "cto": "CTO"}
+
+
+def obsolete_model_uses(agent_settings: Any = None, *, recovery_models: Any = None, reviewer_retry_models: Any = None,
+                        app_test_models: Any = None, sessions: Any = ()) -> list[dict[str, str]]:
+    """Every place that names an obsolete model: {"where", "model", "replacement"}, in a fixed order, each place once.
+
+    Reads Settings (the three roles, the two retry models, the app-test models) and the agents a project has started (each keeps the
+    model it was started with). Anything unreadable or unknown is simply not reported; nothing is changed here.
+    """
+    uses: list[dict[str, str]] = []
+
+    def add(where: str, provider: Any, model: Any) -> None:
+        replacement = OBSOLETE_MODELS.get(str(provider or "").strip().lower(), {}).get(str(model or "").strip())
+        if replacement and not any(u["where"] == where and u["model"] == str(model).strip() for u in uses):
+            uses.append({"where": where, "model": str(model).strip(), "replacement": replacement})
+
+    settings = agent_settings if isinstance(agent_settings, dict) else {}
+    for role, name in OBSOLETE_ROLE_NAMES.items():
+        entry = settings.get(role) if isinstance(settings.get(role), dict) else {}
+        add(f"{name} (Settings)", entry.get("provider"), entry.get("model"))
+    for label, block in (("Retry model for failed repairs", recovery_models), ("Retry model for the reviewer", reviewer_retry_models),
+                         ("App test model", app_test_models)):
+        for provider, model in (block.items() if isinstance(block, dict) else ()):
+            add(f"{label} (Settings)", provider, model)
+    for session in sessions or ():
+        if isinstance(session, dict):
+            try:
+                name = OBSOLETE_ROLE_NAMES.get(role_for_kind(str(session.get("kind", ""))), "Agent")
+            except (KeyError, ValueError):
+                name = "Agent"
+            add("Agent already started" if name == "Agent" else f"{name} agent already started", session.get("provider"), session.get("model"))
+    return uses
+
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\-\[\]]{0,119}$")
 # Backward-compatible union for older callers; validation is provider-specific.
 EFFORTS = {key: label for values in PROVIDER_EFFORTS.values() for key, label in values.items()}

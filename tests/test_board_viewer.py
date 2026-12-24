@@ -1057,11 +1057,11 @@ process.stdout.write(JSON.stringify({rows:nodes.agents.children.map(row=>({html:
         catalog = {"provider_models": board_viewer.available_provider_models()}
         result = self.run_manager_node(
             f"settingsCatalog={json.dumps(catalog)};"
-            "process.stdout.write(JSON.stringify({codex:modelOptions('codex','gpt-5.6-sol'),claude:modelOptions('claude','claude-fable-5[1m]')}));"
+            "process.stdout.write(JSON.stringify({codex:modelOptions('codex','gpt-6.2-sol'),claude:modelOptions('claude','claude-fable-5-2[1m]')}));"
         )
-        for model in ("gpt-5.6-sol", "gpt-5.6-sol-wm", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex-spark", "codex-auto-review"):
+        for model in ("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "codex-auto-review"):
             self.assertIn(f'value="{model}"', result["codex"])
-        for model in ("claude-fable-5[1m]", "claude-fable-5", "claude-opus-5", "claude-sonnet-5", "opus", "sonnet", "haiku"):
+        for model in ("claude-opus-5-6[1m]", "claude-fable-5-2[1m]", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5", "opus", "sonnet", "haiku"):
             self.assertIn(f'value="{model}"', result["claude"])
         self.assertIn('value="__custom__"', result["codex"])
         self.assertIn('value="__custom__"', result["claude"])
@@ -1079,24 +1079,24 @@ process.stdout.write(JSON.stringify({rows:nodes.agents.children.map(row=>({html:
         catalog = {"provider_models": board_viewer.available_provider_models()}
         result = self.run_manager_node(
             f"settingsCatalog={json.dumps(catalog)};"
-            "process.stdout.write(JSON.stringify({codex:modelOptions('codex','gpt-5.6-luna'),claude:modelOptions('claude','claude-opus-5')}));"
+            "process.stdout.write(JSON.stringify({codex:modelOptions('codex','gpt-6-luna'),claude:modelOptions('claude','claude-opus-5-6')}));"
         )
-        self.assertIn('value="gpt-5.6-sol-wm"', result["codex"])
-        self.assertIn('value="gpt-5.6-luna" selected', result["codex"])
-        self.assertNotIn('value="claude-opus-5"', result["codex"])
-        self.assertIn('value="claude-fable-5[1m]"', result["claude"])
-        self.assertIn('value="claude-opus-5" selected', result["claude"])
-        self.assertNotIn('value="gpt-5.6-sol"', result["claude"])
+        self.assertIn('value="gpt-6.1-terra"', result["codex"])
+        self.assertIn('value="gpt-6-luna" selected', result["codex"])
+        self.assertNotIn('value="claude-opus-5-6"', result["codex"])
+        self.assertIn('value="claude-fable-5-2[1m]"', result["claude"])
+        self.assertIn('value="claude-opus-5-6" selected', result["claude"])
+        self.assertNotIn('value="gpt-6.2-sol"', result["claude"])
         self.assertIn('value="__custom__"', result["codex"])
         self.assertIn('value="__custom__"', result["claude"])
 
     def test_settings_api_exposes_multiple_locally_discovered_models_for_each_provider(self):
         with TemporaryDirectory() as tmp:
             payload = board_viewer.settings_payload(Path(tmp))
-        self.assertGreaterEqual(len(payload["provider_models"]["codex"]), 9)
+        self.assertGreaterEqual(len(payload["provider_models"]["codex"]), 5)
         self.assertGreaterEqual(len(payload["provider_models"]["claude"]), 7)
-        self.assertIn("gpt-5.6-sol-wm", payload["provider_models"]["codex"])
-        self.assertIn("claude-opus-5", payload["provider_models"]["claude"])
+        self.assertIn("gpt-6.3-astra", payload["provider_models"]["codex"])
+        self.assertIn("claude-opus-5-6", payload["provider_models"]["claude"])
 
     def test_connection_test_reports_cli_rejection_instead_of_claiming_success(self):
         with TemporaryDirectory() as tmp:
