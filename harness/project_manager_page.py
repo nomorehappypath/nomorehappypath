@@ -85,12 +85,6 @@ PAGE = r'''<!doctype html>
     .project.stopped::before { background: #e39a2d; }
     .project.paused::before { background: #7756b7; }
     .project.unhealthy::before { background: #e06457; }
-    .project.obsolete-model { border-color: #e06457; background: var(--red-soft); }
-    .project.obsolete-model::before { background: #e06457; }
-    .obsolete-notice { margin: 10px 0 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid #e06457; background: #fff; color: var(--ink); font-size: 14px; line-height: 1.4; }
-    .obsolete-notice strong { color: var(--red); }
-    .obsolete-notice ul { margin: 6px 0 6px; padding-left: 20px; }
-    @media (prefers-color-scheme: dark) { .obsolete-notice { background: #2a1513; } }
     .project:hover { border-color: #c8d2df; box-shadow: var(--shadow); transform: translateY(-1px); }
     .project-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .project h3 { margin: 0; font-size: 19px; line-height: 1.25; letter-spacing: -.02em; }
@@ -649,7 +643,7 @@ PAGE = r'''<!doctype html>
               <li>Bigger models and higher effort cost more on your provider plans and think longer. A common setup: strong models for Delivery and Reviewer, a medium setting for the CTO.</li>
               <li><strong>Test connection</strong> on a card sends one tiny real request to the AI service, the way an agent would, to check that its program is installed, signed in and accepts the model you chose. It starts no agent and does not touch your projects, but it does count against your plan (Gemini uses a little of its quota). A stored result is history: it shows when and with what it was made, and asks you to test again if the model, the effort or the CLI has changed. For Gemini the thinking level is part of the model name (<code>-low</code>, <code>-medium</code>, <code>-high</code>), so the effort you choose selects it, and Settings tells you when it changed one.</li>
               <li>Saving applies to <strong>new agent sessions only</strong>; running terminals keep the model and effort they started with.</li>
-              <li><strong>Obsolete models.</strong> The model lists show only the current models. When a newer model replaces one, the old one leaves the list. If Settings, or an agent the open project has already started, still names an old model, that project&rsquo;s tile on the Projects page turns <strong>red</strong> with an <strong>Obsolete model</strong> label and a notice that names each old model and the one to use instead; Settings shows the same line at the top for the choices saved there. The app never changes your choice by itself: pick the new model in Settings and save. An agent already started keeps its old model until you stop it and start a new one. A project that is not open is not checked.</li>
+              <li><strong>Obsolete models.</strong> A model is obsolete only when Claude or Codex no longer accepts it; such a model leaves the lists. A model that still works stays in the list, below the newest ones, even after a newer one arrives. If a choice saved in Settings names an obsolete model, Settings shows a line at the top that names it and the one to choose instead. The app never changes your choice by itself.</li>
               <li><strong>Choosing a model for one launch.</strong> The Delivery button in Mission Control opens a small dialog pre-filled with the Delivery card's provider, model and effort. The Model list shows the same models as the Settings card, each with what it is for; pick <strong>Custom model ID…</strong> to type any other id. Change them there and the choice applies to <strong>that launch only</strong>: Settings is not changed, and the next launch is pre-filled from Settings again. Use it to write a spec with a strong model and code with a cheaper one without editing Settings each time. The Independent Reviewer and the CTO always use their Settings values. The provider list offers only providers that keep review independent (never the Reviewer's provider). A replacement the harness opens for a stopped agent, and a project resume, keep the choice. Typing <code>/model</code> inside an agent's terminal is not recorded by the harness, and a relaunch uses the saved model. If the model you typed makes the CLI quit or keep printing an error, the harness does not yet explain it: read the error in that agent's terminal, then Stop it and start again with a corrected model.</li>
             </ul>
           </section>
@@ -1184,18 +1178,12 @@ PAGE = r'''<!doctype html>
       const tell = pn.tell_builder && !starting && !project.paused && project.health.ok
         ? `<button type="button" class="button tell-builder" data-act="${goAct}" data-id="${esc(project.id)}" data-go="#start-direction">Tell the builder what to build</button>` : '';
       const needsYou = (pn.needs_you || (project.waiting_sessions || []).length) ? ' needs-you' : '';
-      // Owner 2026-12-24: a project that uses a model that is no longer current turns red and says what to change.
-      const obsolete = project.obsolete_models || [];
-      const obsoleteClass = obsolete.length ? ' obsolete-model' : '';
-      const obsoleteBadge = obsolete.length ? '<span class="badge bad" data-obsolete-badge="1">Obsolete model</span>' : '';
-      const obsoleteNotice = obsolete.length ? `<div class="obsolete-notice" data-obsolete-notice="1" role="status"><strong>This project uses ${obsolete.length === 1 ? 'a model that is' : 'models that are'} no longer current.</strong><ul>${obsolete.map((use) => `<li>${esc(use.where)}: <code>${esc(use.model)}</code> — use <code>${esc(use.replacement)}</code> instead.</li>`).join('')}</ul>Change it in Settings. An agent already started keeps its old model until you stop it and start a new one.<div><button class="button secondary" type="button" data-page="settings" data-obsolete-settings="1">Open Settings</button></div></div>` : '';
       // Everything operational sits in this project's Advanced menu (same ids and data-act values as before). A test machine that
       // needs the owner is the one exception: it stays out in the open, because something is waiting on him.
-      return `<article class="project ${state}${needsYou}${obsoleteClass}" data-project-id="${esc(project.id)}">
+      return `<article class="project ${state}${needsYou}" data-project-id="${esc(project.id)}">
         <div>
-          <div class="project-top"><h3>${esc(project.name)}</h3><span class="badges"><span class="badge ${state}"${stateTitle}>${stateLabel}</span><span class="badge kind">${esc(project.kind)}</span>${obsoleteBadge}${(project.waiting_sessions||[]).length ? `<span class="badge waiting">${(project.waiting_sessions||[]).length === 1 ? "Waiting for you" : (project.waiting_sessions||[]).length + " waiting for you"}</span>` : ""}${health}</span></div>
+          <div class="project-top"><h3>${esc(project.name)}</h3><span class="badges"><span class="badge ${state}"${stateTitle}>${stateLabel}</span><span class="badge kind">${esc(project.kind)}</span>${(project.waiting_sessions||[]).length ? `<span class="badge waiting">${(project.waiting_sessions||[]).length === 1 ? "Waiting for you" : (project.waiting_sessions||[]).length + " waiting for you"}</span>` : ""}${health}</span></div>
           ${description}
-          ${obsoleteNotice}
           ${nowBlock(project, held)}
           ${pillRow(project, counts)}
           ${tell}
