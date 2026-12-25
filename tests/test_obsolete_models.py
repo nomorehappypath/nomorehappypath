@@ -1,7 +1,8 @@
 # Copyright (c) 2026 KpiMinds LLC. Licensed under the Apache License, Version 2.0; see LICENSE. SPDX-License-Identifier: Apache-2.0
-"""Owner 2026-12-24: a project that uses an obsolete model turns its tile red and says which model to change to.
+"""Owner 2026-12-24/25: obsolete means the provider no longer accepts the model; Settings names the replacement; no project tile is marked.
 
-The Projects list and Settings are read through the real manager; the tile is read in a real headless browser.
+"opus 5.5 is not obsolete" and "remove the red tiles completely": a model that still works is never named, and the Projects page
+carries no obsolete marking at all. Settings is read through the real manager; the tile is read in a real headless browser.
 """
 from __future__ import annotations
 
@@ -12,100 +13,78 @@ from pathlib import Path
 from harness import global_settings, project_manager, project_registry as registry
 from tests.mission_control_support import RenderedCase, empty_project_state
 
-OLD = {"delivery": {"provider": "claude", "model": "claude-opus-5-5[1m]", "effort": "high"},
-       "reviewer": {"provider": "codex", "model": "gpt-6-sol", "effort": "high"},
-       "cto": {"provider": "claude", "model": "sonnet", "effort": "low"}}
-CURRENT = {"delivery": {"provider": "claude", "model": "claude-opus-5-6[1m]", "effort": "high"},
-           "reviewer": {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+WORKING = {"delivery": {"provider": "claude", "model": "claude-opus-5-5[1m]", "effort": "high"},
+           "reviewer": {"provider": "codex", "model": "gpt-6-sol", "effort": "high"},
            "cto": {"provider": "claude", "model": "sonnet", "effort": "low"}}
+REFUSED = {**WORKING, "reviewer": {"provider": "codex", "model": "gpt-5.5", "effort": "high"}}
 
 
-class TheProjectsListSaysWhichModelIsObsoleteTests(unittest.TestCase):
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.home = Path(self._tmp.name) / "home"
-        self.manager = project_manager.ProjectManager(self.home, board_port=0)
-        self.entries = {}
-        for name in ("Open one", "Closed one"):
-            code = Path(self._tmp.name) / name.replace(" ", "-")
+class SettingsNamesOnlyARefusedModelTests(unittest.TestCase):
+    def test_settings_names_a_refused_model_and_never_one_that_still_works(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            manager = project_manager.ProjectManager(home, board_port=0)
+            code = Path(tmp) / "code"
             code.mkdir()
-            self.entries[name] = registry.register(self.home, name, code, kind="scaffold")
-        registry.activate(self.home, self.entries["Open one"]["id"])
-
-    def rows(self):
-        return {row["name"]: row for row in self.manager.projects_payload()["projects"]}
-
-    def test_old_models_in_settings_mark_the_open_project_only_and_current_ones_mark_nothing(self):
-        global_settings.initialize(self.home)
-        global_settings.update_agent_settings(self.home, OLD)
-        rows = self.rows()
-        self.assertEqual(rows["Open one"]["obsolete_models"], [
-            {"where": "Builder (Settings)", "model": "claude-opus-5-5[1m]", "replacement": "claude-opus-5-6[1m]"},
-            {"where": "Reviewer (Settings)", "model": "gpt-6-sol", "replacement": "gpt-6.2-sol"}])
-        self.assertEqual(rows["Closed one"]["obsolete_models"], [], "a project that is not open is not read and not marked")
-        self.assertTrue(rows["Open one"]["health"]["ok"], "an obsolete model is a notice, not a broken project")
-        settings = self.manager.settings_payload()
-        self.assertIn("Builder: claude-opus-5-5[1m] is no longer current. Choose claude-opus-5-6[1m] instead.", settings["notices"])
-        self.assertEqual(global_settings.load(self.home)["agent_settings"], OLD, "the app never changes the saved choice itself")
-        global_settings.update_agent_settings(self.home, CURRENT)
-        self.assertEqual(self.rows()["Open one"]["obsolete_models"], [])
-        self.assertEqual(self.manager.settings_payload()["obsolete_models"], [])
-
-    def test_a_new_install_marks_nothing(self):
-        global_settings.initialize(self.home)
-        self.assertEqual(self.rows()["Open one"]["obsolete_models"], [])
+            registry.activate(home, registry.register(home, "Open one", code, kind="scaffold")["id"])
+            global_settings.initialize(home)
+            self.assertEqual(manager.settings_payload()["obsolete_models"], [], "a new install names nothing")
+            global_settings.update_agent_settings(home, WORKING)
+            self.assertEqual(manager.settings_payload()["obsolete_models"], [], "Opus 5.5 and gpt-6-sol still work")
+            global_settings.update_agent_settings(home, REFUSED)
+            settings = manager.settings_payload()
+            self.assertEqual([n for n in settings["notices"] if "no longer current" in n],
+                             ["Reviewer: gpt-5.5 is no longer current. Choose gpt-6.2-sol instead."])
+            self.assertEqual(global_settings.load(home)["agent_settings"], REFUSED, "the app never changes the saved choice itself")
+            for row in manager.projects_payload()["projects"]:
+                self.assertNotIn("obsolete_models", row, "the Projects list carries no obsolete marking")
 
 
 BODY = r"""
-await until(() => document.querySelectorAll('article.project').length >= 2);
-const text = node => node ? node.textContent.replace(/\s+/g, ' ').trim() : '';
-const tile = name => [...document.querySelectorAll('article.project')].find(a => text(a.querySelector('h3')) === name);
-const read = name => { const a = tile(name); const n = a.querySelector('[data-obsolete-notice]');
-  return {red: a.classList.contains('obsolete-model'), border: getComputedStyle(a).borderTopColor, badge: text(a.querySelector('[data-obsolete-badge]')),
-          notice: text(n), shown: !!n && n.getBoundingClientRect().height > 0, items: n ? [...n.querySelectorAll('li')].map(text) : []}; };
-out.open = read('Open one'); out.closed = read('Closed one');
-out.lowContrast = lowContrast(['.obsolete-notice', '.obsolete-notice strong', '.obsolete-notice li']);
-tile('Open one').querySelector('[data-obsolete-settings]').click();
-await until(() => !document.querySelector('#settings-page').hidden && document.querySelector('#settings-notices') && !document.querySelector('#settings-notices').hidden);
-out.settings = {shown: !document.querySelector('#settings-page').hidden, notices: text(document.querySelector('#settings-notices'))};
+await until(() => document.querySelectorAll('article.project').length >= 1);
+const a = document.querySelector('article.project');
+out.tile = {cls: a.className, marks: a.querySelectorAll('[data-obsolete-badge], [data-obsolete-notice]').length, text: a.textContent};
+"""
+
+SAVE = r"""
+const box = () => { const n = document.querySelector('#settings-notices'); return n.hidden ? '' : n.textContent; };
+const open = [...document.querySelectorAll('[data-page="settings"]')][0]; open.click();
+await until(() => !document.querySelector('#settings-page').hidden && box().includes('gpt-5.5'));
+out.before = box();
+const saved = () => new Promise(done => { const seen = box(); document.querySelector('#settings-save').click();
+  let n = 0; const t = setInterval(() => { if (++n > 20) { clearInterval(t); done(); } }, 100); });
+await saved(); out.afterSave = box();
+const res = await fetch('/api/settings').then(r => r.json());
+const settings = res.agent_settings; settings.reviewer.model = 'gpt-6-sol';
+const input = [...document.querySelectorAll('#settings-form input, #settings-form select')].find(e => e.value === 'gpt-5.5');
+input.value = 'gpt-6-sol'; input.dispatchEvent(new Event('input', {bubbles: true})); input.dispatchEvent(new Event('change', {bubbles: true}));
+await saved(); out.afterWorking = box();
 """
 
 
-class TheTileTurnsRedInARealBrowserTests(RenderedCase):
-    def page(self, settings):
+class NoTileIsMarkedInARealBrowserTests(RenderedCase):
+    def test_a_refused_model_in_settings_leaves_the_project_tile_as_it_was(self):
         home = self.base / "home"
         url = self.manager_url(home)
-        entries = {name: self.project(home, name, empty_project_state()) for name in ("Open one", "Closed one")}
-        registry.activate(home, entries["Open one"]["id"])
+        registry.activate(home, self.project(home, "Open one", empty_project_state())["id"])
         global_settings.initialize(home)
-        global_settings.update_agent_settings(home, settings)
-        return self.run_probe(url, BODY)
+        global_settings.update_agent_settings(home, REFUSED)
+        tile = self.run_probe(url, BODY)["tile"]
+        self.assertNotIn("obsolete", tile["cls"]); self.assertEqual(tile["marks"], 0)
+        self.assertNotIn("Obsolete", tile["text"]); self.assertNotIn("no longer current", tile["text"])
 
-    def test_old_models_turn_the_open_tile_red_with_a_notice_that_names_the_change_and_opens_settings(self):
-        result = self.page(OLD)
-        self.assertTrue(result["open"]["red"]); self.assertTrue(result["open"]["shown"])
-        self.assertEqual(result["open"]["border"], "rgb(224, 100, 87)")
-        self.assertEqual(result["open"]["badge"], "Obsolete model")
-        self.assertIn("This project uses models that are no longer current.", result["open"]["notice"])
-        self.assertEqual(result["open"]["items"], ["Builder (Settings): claude-opus-5-5[1m] — use claude-opus-5-6[1m] instead.",
-                                                   "Reviewer (Settings): gpt-6-sol — use gpt-6.2-sol instead."])
-        self.assertFalse(result["closed"]["red"]); self.assertEqual(result["closed"]["notice"], "")
-        self.assertEqual(result["lowContrast"], [])
-        self.assertTrue(result["settings"]["shown"])
-        self.assertIn("Reviewer: gpt-6-sol is no longer current. Choose gpt-6.2-sol instead.", result["settings"]["notices"])
-
-
-class TheTileStaysAsItWasWithCurrentModelsTests(RenderedCase):
-    def test_current_models_show_no_red_tile_and_no_notice(self):
+    def test_saving_settings_keeps_the_line_while_the_refused_model_stays_and_clears_it_after_a_working_one(self):
+        """Review R1-1: the save answer dropped the line, so the page hid the only warning right after Save."""
         home = self.base / "home"
         url = self.manager_url(home)
-        entries = {name: self.project(home, name, empty_project_state()) for name in ("Open one", "Closed one")}
-        registry.activate(home, entries["Open one"]["id"])
+        registry.activate(home, self.project(home, "Open one", empty_project_state())["id"])
         global_settings.initialize(home)
-        global_settings.update_agent_settings(home, CURRENT)
-        result = self.run_probe(url, BODY.split("tile('Open one').querySelector('[data-obsolete-settings]')")[0])
-        self.assertFalse(result["open"]["red"]); self.assertEqual(result["open"]["notice"], ""); self.assertEqual(result["open"]["badge"], "")
+        global_settings.update_agent_settings(home, REFUSED)
+        result = self.run_probe(url, SAVE)
+        line = "Reviewer: gpt-5.5 is no longer current. Choose gpt-6.2-sol instead."
+        self.assertIn(line, result["before"]); self.assertIn(line, result["afterSave"], "Save must not hide the line")
+        self.assertEqual(global_settings.load(home)["agent_settings"]["reviewer"]["model"], "gpt-6-sol")
+        self.assertNotIn("no longer current", result["afterWorking"])
 
 
 if __name__ == "__main__":

@@ -334,16 +334,6 @@ def _project_sessions(entry: dict[str, Any]) -> list[dict[str, Any]]:
         return []
 
 
-def _started_agent_models(entry: dict[str, Any]) -> list[dict[str, Any]]:
-    """Kind, company and model of each agent this project has started and not ended (each keeps the model it started with); unreadable reads as none."""
-    try:
-        return [{"kind": item.get("kind", ""), "provider": item.get("provider", ""), "model": item.get("model", "")}
-                for item in control.snapshot(registry.context_for_entry(entry)).get("sessions", [])
-                if item.get("status") in control.ACTIVE_STATUSES]
-    except (OSError, ValueError, TypeError, KeyError):
-        return []
-
-
 def _project_cost(entry: dict[str, Any]) -> dict[str, Any]:
     """What the project's agents cost so far (cost center, read-only); unreadable reads as not measured, never as zero."""
     try:
@@ -752,8 +742,6 @@ class ProjectManager:
             row["active"] = bool(active and active.get("project_id") == entry["id"])
             # Only the open project's board is read; every other card is built from the registry alone.
             row.update({**derive_status(entry), "board_loaded": True} if row["active"] else closed_status(entry))
-            # Owner 2026-12-24: the open project's tile turns red when Settings or one of its started agents names an obsolete model.
-            row["obsolete_models"] = self._obsolete_models(_started_agent_models(entry)) if row["active"] else []
             row["starting"] = self.worker_starting == entry["id"]
             row["starting_seconds"] = int(time.monotonic() - self.worker_starting_since) if row["starting"] else 0
             row["board_url"] = self._browser_board_url() if row["active"] else ""
@@ -786,16 +774,6 @@ class ProjectManager:
             "native_folder_picker": native_folder_selection_available(),
             "page_version": page_version(),
         }
-
-    def _obsolete_models(self, sessions: list[dict[str, Any]] | None = None) -> list[dict[str, str]]:
-        """Where Settings (and the given started agents) name a model that is no longer current; unreadable Settings report none."""
-        try:
-            value = global_settings.load(self.home)
-        except (OSError, ValueError, TypeError):
-            value = {}
-        return control.obsolete_model_uses(
-            value.get("agent_settings"), recovery_models=value.get("recovery_models"),
-            reviewer_retry_models=value.get("reviewer_retry_models"), app_test_models=value.get("app_test_models"), sessions=sessions or ())
 
     def _role_companies(self) -> dict[str, str]:
         """Which AI company does each role's work now (Settings, read-only): builder, independent reviewer, CTO."""
@@ -2249,7 +2227,8 @@ def make_handler(manager: ProjectManager):
                     )
                     payload = manager.settings_payload()
                     # `updated` carries the raw saved document; the page needs the card's status view (with password_saved) instead.
-                    return self._send(200, {**payload, **updated, "warning_email": payload["warning_email"]})
+                    # `notices` comes from the payload too: it adds the obsolete-model lines, which are shown and never saved.
+                    return self._send(200, {**payload, **updated, "warning_email": payload["warning_email"], "notices": payload["notices"]})
                 if self.path == "/api/update/check":
                     return self._send(200, update_check.check(manager.installation_root))
                 if self.path == "/api/update/apply":

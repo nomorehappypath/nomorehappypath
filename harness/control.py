@@ -67,6 +67,13 @@ PROVIDER_MODEL_DESCRIPTIONS = {
         "gpt-6.2-sol": "Workhorse model for coding and everyday work",
         "gpt-6.1-terra": "Balanced model for straightforward work",
         "gpt-6-luna": "Fast and affordable model for easier tasks",
+        "gpt-6.2-astra": "Previous frontier model",
+        "gpt-6-astra": "Earlier frontier model",
+        "gpt-6.1-sol": "Previous workhorse model",
+        "gpt-6-sol": "Earlier workhorse model",
+        "gpt-5.6-sol": "Older coding model for complex work",
+        "gpt-5.6-terra": "Older balanced model for straightforward work",
+        "gpt-5.6-luna": "Older fast and efficient model",
         "codex-auto-review": "Codex's own code-review model",
     },
     "claude": {
@@ -81,6 +88,16 @@ PROVIDER_MODEL_DESCRIPTIONS = {
         "opus": "Latest Opus (alias)",
         "sonnet": "Latest Sonnet (alias) — efficient for routine tasks",
         "haiku": "Latest Haiku (alias) — fastest for quick answers",
+        "claude-opus-5-5[1m]": "Opus 5.5 with 1M context — previous Opus",
+        "claude-opus-5-5": "Opus 5.5 — previous Opus",
+        "claude-fable-5-1[1m]": "Fable 5.1 with 1M context — previous Fable",
+        "claude-fable-5-1": "Fable 5.1 — previous Fable",
+        "claude-sonnet-5-5": "Sonnet 5.5 — previous Sonnet",
+        "claude-fable-5[1m]": "Fable 5 with 1M context — earlier Fable",
+        "claude-fable-5": "Fable 5 — earlier Fable",
+        "claude-opus-5": "Opus 5 — earlier Opus",
+        "claude-sonnet-5": "Sonnet 5 — earlier Sonnet",
+        "claude-haiku-4-5-20251001": "Haiku 4.5 — previous Haiku",
     },
     "gemini": {
         "gemini-3.1-pro-high": "Gemini 3.1 Pro, high thinking — strongest, for complex work (Gemini default)",
@@ -93,19 +110,24 @@ PROVIDER_MODEL_DESCRIPTIONS = {
 PROVIDER_MODELS = {
     # Suggestions only, newest first. The settings UI also accepts a full
     # model ID so the harness does not become stale when a provider releases
-    # another model. Owner 2026-12-24: the lists hold the CURRENT models only;
-    # a superseded or refused model moves to OBSOLETE_MODELS below (this
-    # replaces the 2026-09-24 rule that nothing is removed). Every entry
-    # answered a real one-word request through the CLI on 2026-12-24
-    # (Claude Code 2.1.356, Codex 0.173.0, ChatGPT sign-in).
+    # another model. Owner 2026-12-24: a model is obsolete ONLY when the
+    # provider no longer accepts it ("opus 5.5 is not obsolete"); those move
+    # to OBSOLETE_MODELS below. A model that still works stays here, after
+    # the newest ones. Every entry answered a real one-word request through
+    # the CLI on 2026-12-24 (Claude Code 2.1.356, Codex 0.173.0, ChatGPT
+    # sign-in).
     "codex": [
         "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+        "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol",
+        "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
         "codex-auto-review",
     ],
     "claude": [
         "claude-opus-5-6[1m]", "claude-opus-5-6", "opus[1m]",
         "claude-fable-5-2[1m]", "claude-fable-5-2", "fable",
         "claude-sonnet-5-6", "claude-haiku-5-5", "opus", "sonnet", "haiku",
+        "claude-opus-5-5[1m]", "claude-opus-5-5", "claude-fable-5-1[1m]", "claude-fable-5-1", "claude-sonnet-5-5",
+        "claude-fable-5[1m]", "claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5-20251001",
     ],
     # `agy models` on 2026-10-07, filtered to Google's own models (GEMINI_MODEL_PREFIX).
     "gemini": [
@@ -120,23 +142,15 @@ STRONGEST_MODELS = {"codex": "gpt-6.3-astra", "claude": "claude-fable-5-2[1m]", 
 RECOVERY_EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max", "ultra")
 RECOVERY_MIN_EFFORT = "high"
 PROVIDER_DEFAULT_MODELS = {"codex": "gpt-6.2-sol", "claude": "opus", "gemini": "gemini-3.1-pro-high"}
-# Models that left the lists above (owner 2026-12-24): superseded by a newer model of the same line, or refused by the CLI on a ChatGPT
-# sign-in. Each names the current model to use instead. A saved setting or a running agent on one of these is never changed by the app:
-# the Projects page turns the project's tile red and says what to change (obsolete_model_uses).
+# Models the provider no longer accepts (owner 2026-12-24: only these are obsolete; a model that still works is not). Each was refused
+# by the Codex CLI on a ChatGPT sign-in on 2026-12-24 and names the current model to use instead. A saved setting or a running agent on
+# one of these is never changed by the app: Settings shows a line that says what to change (obsolete_model_uses); no project tile is marked (owner 2026-12-25).
 OBSOLETE_MODELS = {
     "codex": {
-        "gpt-6.2-astra": "gpt-6.3-astra", "gpt-6-astra": "gpt-6.3-astra",
-        "gpt-6.1-sol": "gpt-6.2-sol", "gpt-6-sol": "gpt-6.2-sol", "gpt-5.6-sol": "gpt-6.2-sol", "gpt-5.6-sol-wm": "gpt-6.2-sol",
-        "gpt-5.5": "gpt-6.2-sol", "gpt-5.4": "gpt-6.2-sol", "gpt-5.3-codex-spark": "gpt-6.2-sol",
-        "gpt-5.6-terra": "gpt-6.1-terra", "gpt-5.6-luna": "gpt-6-luna", "gpt-5.4-mini": "gpt-6-luna",
+        "gpt-5.6-sol-wm": "gpt-6.2-sol", "gpt-5.5": "gpt-6.2-sol", "gpt-5.4": "gpt-6.2-sol", "gpt-5.3-codex-spark": "gpt-6.2-sol",
+        "gpt-5.4-mini": "gpt-6-luna",
     },
-    "claude": {
-        "claude-opus-5-5[1m]": "claude-opus-5-6[1m]", "claude-opus-5-5": "claude-opus-5-6", "claude-opus-5": "claude-opus-5-6",
-        "claude-fable-5-1[1m]": "claude-fable-5-2[1m]", "claude-fable-5-1": "claude-fable-5-2",
-        "claude-fable-5[1m]": "claude-fable-5-2[1m]", "claude-fable-5": "claude-fable-5-2",
-        "claude-sonnet-5-5": "claude-sonnet-5-6", "claude-sonnet-5": "claude-sonnet-5-6",
-        "claude-haiku-4-5-20251001": "claude-haiku-5-5",
-    },
+    "claude": {},
     "gemini": {},
 }
 OBSOLETE_ROLE_NAMES = {"delivery": "Builder", "reviewer": "Reviewer", "cto": "CTO"}

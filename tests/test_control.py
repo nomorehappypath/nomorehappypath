@@ -967,46 +967,53 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(list(control.PROVIDER_EFFORTS["claude"]), ["low", "medium", "high", "xhigh", "max"])
         self.assertEqual(list(control.PROVIDER_EFFORTS["codex"]), ["low", "medium", "high", "xhigh", "max", "ultra"])
 
-    def test_model_lists_offer_only_the_current_models_newest_first(self):
-        """Owner 2026-12-24: the lists hold the current models; a superseded or refused one moves to the obsolete list with its replacement."""
+    def test_model_lists_offer_the_working_models_newest_first_and_only_refused_ones_are_obsolete(self):
+        """Owner 2026-12-24: 'opus 5.5 is not obsolete' — a model is obsolete only when the provider no longer accepts it."""
         codex, claude = control.PROVIDER_MODELS["codex"], control.PROVIDER_MODELS["claude"]
-        self.assertEqual(codex, ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "codex-auto-review"])
-        self.assertEqual(claude, ["claude-opus-5-6[1m]", "claude-opus-5-6", "opus[1m]", "claude-fable-5-2[1m]", "claude-fable-5-2", "fable",
-                                  "claude-sonnet-5-6", "claude-haiku-5-5", "opus", "sonnet", "haiku"])
+        self.assertEqual(codex[:4], ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])
+        self.assertEqual(claude[:11], ["claude-opus-5-6[1m]", "claude-opus-5-6", "opus[1m]", "claude-fable-5-2[1m]", "claude-fable-5-2", "fable",
+                                       "claude-sonnet-5-6", "claude-haiku-5-5", "opus", "sonnet", "haiku"])
+        for still_works in ("gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"):
+            self.assertIn(still_works, codex[4:]); self.assertNotIn(still_works, control.OBSOLETE_MODELS["codex"])
+        for still_works in ("claude-opus-5-5[1m]", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-1[1m]", "claude-fable-5-1", "claude-fable-5[1m]",
+                            "claude-fable-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-4-5-20251001"):
+            self.assertIn(still_works, claude[11:])
+        self.assertEqual(control.OBSOLETE_MODELS["claude"], {})
+        self.assertEqual(sorted(control.OBSOLETE_MODELS["codex"]), ["gpt-5.3-codex-spark", "gpt-5.4", "gpt-5.4-mini", "gpt-5.5", "gpt-5.6-sol-wm"])
         for provider, replaced in control.OBSOLETE_MODELS.items():
             for old, new in replaced.items():
                 self.assertNotIn(old, control.PROVIDER_MODELS[provider], f"{old} is obsolete and still offered")
                 self.assertIn(new, control.PROVIDER_MODELS[provider], f"{old} points at {new}, which is not offered")
-        for gone in ("gpt-6-astra", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.5", "gpt-5.4-mini"):
-            self.assertIn(gone, control.OBSOLETE_MODELS["codex"])
-        for gone in ("claude-opus-5-5[1m]", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5", "claude-haiku-4-5-20251001"):
-            self.assertIn(gone, control.OBSOLETE_MODELS["claude"])
         for provider in control.PROVIDERS:
+            self.assertEqual(len(set(control.PROVIDER_MODELS[provider])), len(control.PROVIDER_MODELS[provider]))
             self.assertIn(control.STRONGEST_MODELS[provider], control.PROVIDER_MODELS[provider])
             self.assertIn(control.PROVIDER_DEFAULT_MODELS[provider], control.PROVIDER_MODELS[provider])
         for values in control.ROLE_SETTINGS.values():
             self.assertIn(values["default_model"], control.PROVIDER_MODELS[values["default_provider"]])
 
-    def test_obsolete_model_uses_names_each_place_and_its_replacement_and_nothing_current(self):
-        current = {"delivery": {"provider": "claude", "model": "claude-opus-5-6[1m]"}, "reviewer": {"provider": "codex", "model": "gpt-6.2-sol"},
+    def test_obsolete_model_uses_names_each_place_and_its_replacement_and_nothing_that_still_works(self):
+        working = {"delivery": {"provider": "claude", "model": "claude-opus-5-5[1m]"}, "reviewer": {"provider": "codex", "model": "gpt-6-sol"},
                    "cto": {"provider": "claude", "model": "sonnet"}}
-        self.assertEqual(control.obsolete_model_uses(current, recovery_models={"claude": "fable", "codex": ""},
-                                                     app_test_models={"claude": "haiku", "codex": "gpt-6-luna"}), [])
-        self.assertEqual(control.obsolete_model_uses({**current, "delivery": {"provider": "claude", "model": "my-own-model-id"}}), [],
+        self.assertEqual(control.obsolete_model_uses(working, recovery_models={"claude": "claude-fable-5-1[1m]", "codex": ""},
+                                                     reviewer_retry_models={"codex": "gpt-6-astra"},
+                                                     app_test_models={"claude": "claude-haiku-4-5-20251001", "codex": "gpt-6-luna"},
+                                                     sessions=[{"kind": "codex_delivery", "provider": "claude", "model": "claude-opus-5"}]), [],
+                         "older models that still work are not obsolete")
+        self.assertEqual(control.obsolete_model_uses({**working, "delivery": {"provider": "claude", "model": "my-own-model-id"}}), [],
                          "a model the app does not know is the owner's own choice, never called obsolete")
-        old = {"delivery": {"provider": "claude", "model": "claude-opus-5-5[1m]"}, "reviewer": {"provider": "codex", "model": "gpt-6-sol"},
+        old = {"delivery": {"provider": "codex", "model": "gpt-5.4"}, "reviewer": {"provider": "codex", "model": "gpt-5.5"},
                "cto": {"provider": "claude", "model": "sonnet"}}
-        uses = control.obsolete_model_uses(old, recovery_models={"claude": "claude-fable-5-1[1m]"}, reviewer_retry_models={"codex": "gpt-6-astra"},
-                                           app_test_models={"claude": "claude-haiku-4-5-20251001"},
-                                           sessions=[{"kind": "claude_reviewer", "provider": "codex", "model": "gpt-6-sol"},
-                                                     {"kind": "codex_delivery", "provider": "claude", "model": "claude-opus-5-6"}])
+        uses = control.obsolete_model_uses(old, recovery_models={"codex": "gpt-5.6-sol-wm"}, reviewer_retry_models={"codex": "gpt-5.3-codex-spark"},
+                                           app_test_models={"codex": "gpt-5.4-mini"},
+                                           sessions=[{"kind": "claude_reviewer", "provider": "codex", "model": "gpt-5.5"},
+                                                     {"kind": "codex_delivery", "provider": "claude", "model": "claude-opus-5-5"}])
         self.assertEqual(uses, [
-            {"where": "Builder (Settings)", "model": "claude-opus-5-5[1m]", "replacement": "claude-opus-5-6[1m]"},
-            {"where": "Reviewer (Settings)", "model": "gpt-6-sol", "replacement": "gpt-6.2-sol"},
-            {"where": "Retry model for failed repairs (Settings)", "model": "claude-fable-5-1[1m]", "replacement": "claude-fable-5-2[1m]"},
-            {"where": "Retry model for the reviewer (Settings)", "model": "gpt-6-astra", "replacement": "gpt-6.3-astra"},
-            {"where": "App test model (Settings)", "model": "claude-haiku-4-5-20251001", "replacement": "claude-haiku-5-5"},
-            {"where": "Reviewer agent already started", "model": "gpt-6-sol", "replacement": "gpt-6.2-sol"},
+            {"where": "Builder (Settings)", "model": "gpt-5.4", "replacement": "gpt-6.2-sol"},
+            {"where": "Reviewer (Settings)", "model": "gpt-5.5", "replacement": "gpt-6.2-sol"},
+            {"where": "Retry model for failed repairs (Settings)", "model": "gpt-5.6-sol-wm", "replacement": "gpt-6.2-sol"},
+            {"where": "Retry model for the reviewer (Settings)", "model": "gpt-5.3-codex-spark", "replacement": "gpt-6.2-sol"},
+            {"where": "App test model (Settings)", "model": "gpt-5.4-mini", "replacement": "gpt-6-luna"},
+            {"where": "Reviewer agent already started", "model": "gpt-5.5", "replacement": "gpt-6.2-sol"},
         ])
         self.assertEqual(control.obsolete_model_uses(None), [])
         self.assertEqual(control.obsolete_model_uses("broken", sessions=["broken", {"kind": "nonsense", "provider": "codex", "model": "gpt-5.5"}]),
